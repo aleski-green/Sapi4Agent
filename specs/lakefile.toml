@@ -19,5 +19,5 @@ srcDir = "test-env"
 [[lean_lib]]
 name = "Sapi4agent"
 srcDir = "modules/microservices/localhost/sapi4agent"
-roots = ["«sapi4agent.spec»", "«sapi4agent.contract»", "«sapi4agent.codex»"]
+roots = ["«sapi4agent.spec»", "«sapi4agent.contract»", "«sapi4agent.llmharness»"]
 

@@ -53,7 +53,6 @@ snapshot :: Call -> J
 ref :: Text -> Text -> J
 sample :: Call
 defaults :: J
-profiles :: J
 has :: Foldable t => Text -> t Text -> Bool
 wordsOf :: Text -> [Text]
 tokens :: Text -> [Text]
@@ -100,7 +99,7 @@ persist :: FilePath -> Store -> Store -> IO ()
 transaction :: Runtime -> (Store -> IO (Store, b)) -> IO b
 signal :: Runtime -> IO ()
 route :: Runtime -> Store -> Call -> IO (Text, Route, J)
-codex :: Runtime -> Text -> Maybe Text -> Text -> (Text -> Text -> IO ()) -> IO Text
+llmharness :: Runtime -> Text -> Maybe Text -> Text -> (Text -> Text -> IO ()) -> IO Text
 reject :: Status -> Text -> IO a
 requireCall :: Store -> Text -> IO Call
 notify :: Runtime -> Text -> Text -> Text -> Text -> IO ()
@@ -108,14 +107,15 @@ decodeWorker :: Text -> IO J
 appSource :: Runtime -> Value -> IO J
 turn :: ToJSON v => Runtime -> Call -> Route -> v -> IO J
 track :: [Char] -> String -> IO ()
-stage :: Runtime -> Value -> IO (IO [Value])
-remember :: (ToJSON v1, ToJSON v2) => Runtime -> v1 -> Call -> v2 -> IO J
+stage :: KeyValue e a => Runtime -> Value -> IO ([a], IO [Value])
+remember :: (ToJSON v1, ToJSON v2, ToJSON v3) => Runtime -> v1 -> Call -> v2 -> v3 -> IO J
 finish :: Runtime -> Call -> Either E.SomeException J -> IO ()
 launch :: ToJSON v => Runtime -> (Call, Route, v) -> IO ()
 pump :: Runtime -> IO b
 admit :: Runtime -> Text -> Text -> Text -> IO (Maybe Call)
 dispatch :: Runtime -> Call -> IO W.Response
 api :: Runtime -> W.Request -> IO W.Response
+connectSettings :: [Char] -> IO [((Text, Text), Value)]
 readSettings :: FilePath -> IO [((Text, Text), Value)]
 loadRoles :: Runtime -> FilePath -> J -> IO J
 managedPrompts :: Runtime -> IO J

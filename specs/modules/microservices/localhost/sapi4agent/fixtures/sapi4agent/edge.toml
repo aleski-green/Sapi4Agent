@@ -18,7 +18,7 @@ id = 'race-key'
 action = 'wait'
 path = '/v1/calls/race-key'
 id = 'race-key'
-liveRoles = ["fast"]
+workerRoles = ["fast"]
 states = ["succeeded"]
 has = ["MK-82"]
 
@@ -75,7 +75,7 @@ id = 'fast'
 action = 'wait'
 path = '/v1/calls/fast'
 id = 'fast'
-liveRoles = ["fast"]
+workerRoles = ["fast"]
 states = ["succeeded"]
 has = ["F-15"]
 
@@ -92,7 +92,7 @@ id = 'slow'
 action = 'wait'
 path = '/v1/calls/slow'
 id = 'slow'
-liveRoles = ["slow"]
+workerRoles = ["slow"]
 states = ["succeeded"]
 has = ["S-20"]
 

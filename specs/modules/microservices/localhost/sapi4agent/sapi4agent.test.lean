@@ -1,6 +1,6 @@
 import «sapi4agent.contract»
 import TestEnv
-import «sapi4agent.codex»
+import «sapi4agent.llmharness»
 
 namespace SapiTests
 open Lean sapi4agent
@@ -27,7 +27,7 @@ structure Step where
   logHas : List String := []
   logLacks : List String := []
   disp : List String := []
-  liveRoles : List String := []
+  workerRoles : List String := []
   freshWorker : Bool := false
   packetHas : List String := []
   matchDraft : Bool := false
@@ -194,15 +194,13 @@ def awaitState (s : Service) (step : Step) : IO Unit := TestEnv.withTimeout 6000
     if step.states.contains state then
       IO.ofExcept (verifyReply {step with statuses := [200]} reply)
       let generation ← s.generation.get
-      for role in step.liveRoles do
-        let link := s.folder / ".sapi-live" / toString generation / step.id / (role ++ ".thread")
-        let thread := (← IO.FS.readFile link).trimAscii.toString
-        let proof ← LiveCodex.proveTurn s.folder generation step.id role thread step.freshWorker
+      for role in step.workerRoles do
+        let proof ← LlmHarness.proveTurn s.folder generation step.id role step.freshWorker
         IO.ofExcept (checkWords proof.packet step.packetHas [])
         if step.matchDraft then
           let actual ← IO.ofExcept (j.getObjValAs? String "result")
           unless !actual.trimAscii.isEmpty && proof.answer.contains actual.trimAscii.toString do
-            throw (IO.userError "HTTP draft differs from the real worker output")
+            throw (IO.userError "HTTP draft differs from the recorded worker reply")
           IO.ofExcept (checkWords proof.answer step.has step.lacks)
       if !step.skillRevision.isEmpty then
         let lines ← IO.ofExcept (j.getObjValAs? (List String) "log")
@@ -257,10 +255,9 @@ def runSteps (s : Service) (c : Case) : IO Unit := do
     catch e =>
       throw (IO.userError s!"step {i+1} {step.action} {step.path}: {e}")
 
-def runCase (cmd : String) (args : Array String) (port : UInt16) (c : Case) : IO Unit :=
+def runCase (cmd : String) (args : Array String) (port : UInt16) (c : Case) (external : Bool) : IO Unit :=
   IO.FS.withTempDir fun folder => do
-    let profile ← IO.FS.readFile LiveCodex.configPath
-    IO.FS.writeFile (folder / "connect.toml") profile
+    LlmHarness.seed folder external
     let s : Service := ⟨cmd,args,folder,port,← IO.mkRef none,← IO.mkRef 0,c.caseId,← IO.mkRef 0,← IO.mkRef ""⟩
     try
       start s
@@ -268,7 +265,8 @@ def runCase (cmd : String) (args : Array String) (port : UInt16) (c : Case) : IO
     finally
       halt s
 
-def config : Config := ⟨⟨"127.0.0.1",rfl⟩,⟨8170,by decide⟩,⟨60,rfl⟩,⟨3,rfl⟩,
+def config : Config := ⟨⟨"lean",#["--run","runner","--mock","{role}"],#["--run","runner","--mock","{role}","{session}"],
+  "event","session","session","progress","message","reply","text",none⟩,⟨"127.0.0.1",rfl⟩,⟨8170,by decide⟩,⟨60,rfl⟩,⟨3,rfl⟩,
   fun _ => ⟨"fixture","medium",.readOnly,#[],#[]⟩⟩
 
 def pref : Entry Preference := ⟨"listing-address",⟨.sapi,"sapi-a"⟩,⟨1,by decide⟩,some "teach",
@@ -276,9 +274,9 @@ def pref : Entry Preference := ⟨"listing-address",⟨.sapi,"sapi-a"⟩,⟨1,by
 
 def offline : IO UInt32 := do
   LSpec.lspecMain (do
-    it "a missing rollout cannot pass a live turn check" do
-      let actual := LiveCodex.inspect "" "id" "[sapi-live 2 second do]" "gpt-6.2-sol" "medium" true
-      LSpec.expect (!actual.isOk) "accepted missing Codex evidence"
+    it "a missing worker turn cannot satisfy the harness check" do
+      let actual := LlmHarness.inspect [] 2 "do" "Prepare a listing" true
+      LSpec.expect (!actual.isOk) "accepted missing worker evidence"
     it "blank text is rejected" do
       letI : Decidable (AcceptedText "  ") := by unfold AcceptedText; infer_instance
       TestEnv.assertRequirement "blank" (¬ AcceptedText "  ")
@@ -329,21 +327,177 @@ def transportCheck (port : UInt16) : IO UInt32 := do
     finally
       halt s
 
+/- Focused executable checks. Resume checks worker session IDs; boundary scenarios use
+   controlled worker responses so approval, rejection and stale approval are repeatable. -/
+def check (ok : Bool) (why : String) : IO Unit :=
+  unless ok do throw (IO.userError why)
+
+def callHTTP (s : Service) (id text : String) (operation := "") : IO Json := do
+  let create := operation.isEmpty
+  let body := if text.isEmpty then "" else (Json.mkObj [("text",toJson text)]).compress
+  let step : Step := {
+    action := "request", method := "POST", key := if create then id else "",
+    path := if create then "/v1/calls" else s!"/v1/calls/{id}/{operation}", body, statuses := [200,202] }
+  let r ← send s.port step
+  check (step.statuses.contains r.code) s!"{step.path} failed: {r.body}"
+  IO.ofExcept (Json.parse r.body)
+
+def readJsonFile (p : System.FilePath) : IO Json := do
+  IO.ofExcept (Json.parse (← IO.FS.readFile p))
+
+def waitCall (s : Service) (id state : String) : IO Unit := do
+  let ready ← TestEnv.waitFor 240000 do
+    let reply ← send s.port {action := "request", path := s!"/v1/calls/{id}"}
+    check (reply.code == 200) s!"unknown call {id}"
+    let call ← IO.ofExcept (Json.parse reply.body)
+    let phase := LlmHarness.field call "state"
+    if phase == "failed" && phase != state then throw (IO.userError s!"{id} failed: {call.compress}")
+    if state == "waiting-input" then
+      let result ← IO.ofExcept (call.getObjValAs? (Option String) "result")
+      return phase == "running" && result.isSome
+    return phase == state
+  check ready s!"{id} did not reach {state}"
+
+def workerProof (s : Service) (id : String) (fresh : Bool) : IO (String × LlmHarness.Proof) := do
+  let gen ← s.generation.get
+  let proof ← LlmHarness.proveTurn s.folder gen id "do" fresh
+  return (proof.session, proof)
+
+def checkResumeOwnership (s : Service) : IO Unit := do
+  let a := "Open the fixture listing form. Wait for the missing listing ID before filling it."
+  let c := "Open the second fixture listing form."
+  discard <| callHTTP s "owner-a" a
+  waitCall s "owner-a" "waiting-input"
+  let (first, _) ← workerProof s "owner-a" true
+  discard <| callHTTP s "queued-c" c
+  waitCall s "queued-c" "queued"
+  for id in ["queued-c","owner-a"] do
+    discard <| callHTTP s id "" "stop"
+    waitCall s id "stopped"
+  discard <| callHTTP s "owner-b" "Prepare listing B-31. Property address 17 Cedar Way. Return only the listing ID and property address."
+  waitCall s "owner-b" "succeeded"
+  let (second, _) ← workerProof s "owner-b" true
+  check (first != second) "call B used A's thread"
+  -- A new generation also makes the evidence for A's resumed turn unambiguous.
+  halt s
+  start s
+  for (id, name, fresh) in [("owner-a","A-51",false),("queued-c","C-72",true)] do
+    let pending := s!"Continue with listing ID {name}. The property address is 47 Birch Row. Return just the listing ID."
+    discard <| callHTTP s id pending "follow-up"
+    discard <| callHTTP s id "" "resume"
+    waitCall s id "succeeded"
+    let (sid, proof) ← workerProof s id fresh
+    check (if fresh then sid != first && sid != second else sid == first) s!"wrong resume target for {id}"
+    let original := if fresh then c else a
+    check (proof.packet.contains original && proof.packet.contains pending && proof.answer.contains name)
+      s!"{id} did not continue with its request and pending text"
+  IO.println "PASS resume ownership: A reused its thread after B; sessionless C started fresh with pending text"
+
+def demoBrain (reply : String) : String := String.intercalate "\n" [
+  "module Main where", "import System.Environment", "import System.Process", "main :: IO ()", "main = do",
+  "  [method] <- getArgs", "  input <- getContents", "  host <- readFile \"service.path\"",
+  "  if method == \"retrieve\" then writeFile \"observed.json\" input else pure ()",
+  "  if method == \"autoReply\"",
+  "    then putStr (show " ++ (toJson reply).compress ++ ")",
+  "    else readProcess host [\"brain\", method] input >>= putStr",""]
+
+def readLines (p : System.FilePath) : IO (List Json) := do
+  let content ← IO.FS.readFile p
+  ((content.splitOn "\n").filter (!·.trimAscii.isEmpty)).mapM (fun line => IO.ofExcept (Json.parse line))
+
+def checkReview (s : Service) : IO Unit := do
+  let target := s.folder / "brain.hs"
+  let old := ((demoBrain "old pong").trimAsciiEnd.toString).replace "\n" "\r\n"
+  let next := (demoBrain "approved pong").trimAsciiEnd.toString
+  IO.FS.writeFile target old
+  IO.FS.writeFile (s.folder / "candidate.hs") next
+  let ping := fun id answer => do
+    let r ← callHTTP s id "ping"
+    check (LlmHarness.field r "result" == answer) s!"{id} returned {r.compress}"
+  ping "before" "old pong"
+  for (id, state, verdict) in [("reject","failed","reject"),("stale","failed","stale"),("approve","succeeded","approve")] do
+    let before ← IO.FS.readFile target
+    discard <| callHTTP s id s!"Update brain: {verdict} revision"
+    waitCall s id state
+    let packets := (← readLines (s.folder / "judge.jsonl")).filter
+      (fun j => LlmHarness.field j "request" == s!"Update brain: {verdict} revision")
+    check (!packets.isEmpty && packets.length ≤ 3) s!"unexpected judge attempts for {id}"
+    if let some p := packets.head? then
+      check (LlmHarness.field p "path" == "brain.hs" && LlmHarness.field p "before" == before &&
+        LlmHarness.field p "after" == next) s!"{id}: judge did not see the actual file transition"
+      let diff := LlmHarness.field p "diff"
+      check (diff.contains "@@" && diff.contains "-    then putStr (show \"old pong\")" &&
+        diff.contains "+    then putStr (show \"approved pong\")") s!"{id}: missing unified change"
+      -- Apply the exact reviewed patch to a clean copy and compare the full file.
+      IO.FS.withTempDir fun copy => do
+        IO.FS.writeFile (copy / "brain.hs") before
+        IO.FS.writeFile (copy / "review.diff") diff
+        let applied ← IO.Process.output {cmd := "git", args := #["-c","core.autocrlf=false","apply","--binary","review.diff"], cwd := some copy}
+        check (applied.exitCode == 0) s!"judge diff did not apply: {applied.stderr}"
+        let actual ← IO.FS.readFile (copy / "brain.hs")
+        check (actual == next) s!"judge diff produced different contents: {repr actual}; expected {repr next}"
+    let expected := if id == "approve" then next else if id == "stale" then before ++ "-- external edit\n" else before
+    check ((← IO.FS.readFile target) == expected) s!"{id}: wrong active source"
+    ping (id ++ "-ping") (if id == "approve" then "approved pong" else "old pong")
+  IO.println "PASS reviewed brain: rejection and stale approval preserved the active version; approved patch changed ping"
+
+def checkMemoryRoundTrip (s : Service) : IO Unit := do
+  discard <| callHTTP s "remember" "Record a future lease hypothesis"
+  let logged := (← readLines (s.folder / "episodic.jsonl")).find? (fun j => LlmHarness.field j "id" == "remember")
+  let some episode := logged | throw (IO.userError "no episode for remember")
+  let value ← IO.ofExcept (episode.getObjVal? "value")
+  check ((← IO.ofExcept (value.getObjValAs? (List String) "tags")) == ["review","leasing"]) "lost episode tags"
+  let expectations ← IO.ofExcept (fromJson? (← readJsonFile (s.folder / "anticipatory.json")) : Except String (List Json))
+  let some e := expectations.find? (fun j => LlmHarness.field j "id" == "future-lease")
+    | throw (IO.userError "no saved expectation")
+  let expected ← IO.ofExcept <| Json.parse "{\"kind\":\"hypothesis\",\"meaning\":\"Lease renewal is likely\",\"relevance\":{\"kind\":\"window\",\"fromMs\":4000000000000,\"untilMs\":4100000000000},\"due\":4090000000000}"
+  check ((← IO.ofExcept (e.getObjVal? "value")) == expected) "expectation fields changed"
+  halt s
+  start s
+  discard <| callHTTP s "probe" "ping"
+  let packet ← readJsonFile (s.folder / "observed.json")
+  let memory ← IO.ofExcept (packet.getObjVal? "context" >>= (·.getObjVal? "memory"))
+  for (key,record) in [("episodic",episode),("anticipatory",e)] do
+    let records ← IO.ofExcept <| memory.getObjValAs? (List Json) key
+    check (records.contains record) s!"{key} changed across restart"
+  IO.println "PASS memory round trip: tags, hypothesis kind, relevance window and due time survived restart"
+
+def focused (port : UInt16) (cmd : System.FilePath) : IO UInt32 := do
+  let exe ← IO.FS.realPath cmd
+  IO.FS.withTempDir fun folder => do
+    LlmHarness.seed folder false
+    IO.FS.writeFile (folder / "service.path") exe.toString
+    let s : Service := ⟨exe.toString,#["serve",".",toString port],folder,port,← IO.mkRef none,← IO.mkRef 0,
+      "focused",← IO.mkRef 0,← IO.mkRef ""⟩
+    try
+      start s
+      checkResumeOwnership s
+      checkReview s
+      checkMemoryRoundTrip s
+      return 0
+    finally halt s
+
 def run (args : List String) : IO UInt32 := do
+  if let ["--mock",role] := args then return ← LlmHarness.mock role none
+  if let ["--mock",role,sid] := args then return ← LlmHarness.mock role (some sid)
+  if let "--observe" :: role :: mode :: cmd :: rest := args then return ← LlmHarness.observe role mode cmd rest
+  if let ["--focused",port,cmd] := args then
+    let some n := port.toNat? | return 2
+    if n == 0 || n > 65535 then return 2
+    return ← focused n.toUInt16 cmd
   if let ["--echo-child",p] := args then
     return ← TestEnv.runEcho (p.toNat?.getD 0).toUInt16 { path := "/alive", answersAlive := true }
   if let ["--transport-check",p] := args then
     let some n := p.toNat? | return 2
     if n == 0 || n > 65535 then return 2
     return ← transportCheck n.toUInt16
-  if args == ["--codex-check"] then return ← LiveCodex.probe
-  LiveCodex.loadPins LiveCodex.configPath
   let loaded ← fixtures
   IO.println s!"validated {loaded.length} fixtures in user, falls and edge"
   if args == ["--check"] then return ← offline
-  let "--live" :: portText :: exe :: extra := args | do
-    IO.eprintln "usage: --check | --live PORT ABSOLUTE_FOREGROUND_LAUNCHER [ARGS...]"
+  let mode :: portText :: exe :: extra := args | do
+    IO.eprintln "usage: --check | --suite PORT SERVICE [ARGS...] | --focused PORT SERVICE"
     return 2
+  unless mode == "--suite" || mode == "--real-suite" do return 2
   let some n := portText.toNat? | return 2
   if n == 0 || n > 65535 then return 2
   if !(← System.FilePath.pathExists exe) then
@@ -355,7 +509,7 @@ def run (args : List String) : IO UInt32 := do
   let mut skipped := 0
   for c in loaded do
     try
-      runCase path.toString extra.toArray n.toUInt16 c
+      runCase path.toString extra.toArray n.toUInt16 c (mode == "--real-suite")
       IO.println s!"PASS {c.caseId}"
     catch e =>
       if (toString e).contains "unavailable: non-loopback" then

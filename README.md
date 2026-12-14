@@ -6,11 +6,13 @@ One Sapi runs as one localhost HTTP service. Each agent has its own folder for c
 - [Specifications](specs/modules/microservices/localhost/sapi4agent/) — Lean domain model, HTTP contract, executable tests, fixtures and Haskell declaration blueprint.
 - [Guides](specs/guides/) and [test instructions](specs/README.md).
 
-From the repository root, with GHC, Cabal and an authenticated Codex CLI available:
+From the repository root, with GHC, Cabal and the configured worker CLI authenticated:
 
 ```sh
 cabal run implementation/sapi4agent.hs -- serve ../my-sapi 8170
 ```
+
+A fresh agent copies the [production adapter](implementation/connect.toml) into its folder. For a standalone service binary, place the adapter beside the binary or set `SAPI_ADAPTER` to its path. The fixture suite selects the simulated `llmharness` adapter.
 
 In another terminal:
 

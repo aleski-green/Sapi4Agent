@@ -11,7 +11,7 @@
 <tr><td><code>GET /v1/calls/{id}</code></td><td>Call ID in the path.</td><td>200 with the current status snapshot. Reading status leaves the call untouched.</td></tr>
 <tr><td><code>POST /v1/calls/{id}/follow-up</code></td><td>JSON object with a nonblank string <code>text</code>.</td><td>200 with <code>call_id</code> and <code>disposition</code>. A question yields <code>answered</code> and a <code>reply</code> based on the log. An instruction yields <code>queued</code> or <code>applied</code>. A stopped call retains new instructions until resume.</td></tr>
 <tr><td><code>POST /v1/calls/{id}/stop</code></td><td>Call ID in the path. Empty body.</td><td>Remove queued work or interrupt the running turn. Return 202 and <code>stopping</code> while a worker halts, then 200 and <code>stopped</code>. A repeat stop on a stopped call returns its status. Completed external actions stay recorded.</td></tr>
-<tr><td><code>POST /v1/calls/{id}/resume</code></td><td>Stopped call ID in the path. Empty body.</td><td>Continue with pending instructions on the same call. Use the saved session when applicable. Fast and slow await. Do and code return 202 with Location, including when queued.</td></tr></table></div>
+<tr><td><code>POST /v1/calls/{id}/resume</code></td><td>Stopped call ID in the path. Empty body.</td><td>Continue with pending instructions on the same call. Resume this call’s saved session, or start a fresh one with its request and pending text. Fast and slow await. Do and code return 202 with Location, including when queued.</td></tr></table></div>
 <p>Use <code>application/json</code> for JSON bodies. A status snapshot contains <code>call_id</code>, <code>state</code>, <code>log</code> (an ordered array of progress messages), and <code>result</code> (text or null). The states are queued, running, stopping, stopped, succeeded and failed. A successful completed call contains its reply or result. A failed accepted call reports the reason in its result. A fast or slow call that is stopped while its HTTP request is waiting returns its stopped snapshot.</p>
 <h3>One task, two HTTP requests</h3>
 <pre class="trace">POST /v1/calls
@@ -35,7 +35,7 @@ Content-Type: application/json
 <p>Only the worker or stored function that performs a task can mark its instruction applied. A quick receipt can acknowledge that a correction was queued. A question reads a point-in-time snapshot while the worker continues. For a completed call, questions about its log still work. A new execution instruction needs a new call. An unqualified progress question can use <code>POST /v1/calls</code> when context identifies its target. Ask which task the user means when several match.</p>
 <h3>Concurrent requests and retries</h3>
 <p>The wrapper may generate a URL-safe call ID and send it as <code>Idempotency-Key</code> before an awaited request starts. The server allocates an ID when the header is absent. Reserve an accepted keyed call once per Sapi, including simultaneous submissions. Identical decoded text at that key attaches to the ongoing wait, replays its 202 receipt, or returns its recorded outcome. Reusing the key with different text returns 409. A disconnected request can reconnect with the key or poll by ID. Retain accepted keys with their call records. An ignored input returns 204 without allocating a worker.</p>
-<p>Serialize competing mutations for one call. Stopping a queued do or code call removes it from the queue. When a slot frees up, rerun routing against current evidence before starting queued work. A racing stop observes either a stoppable call or an already terminal one. Only one concurrent resume can take a stopped call forward.</p>
+<p>Serialize competing mutations for one call. Stopping a queued do or code call removes it from the queue. When a slot frees up, reclassify ordinary queued work. An explicit resume keeps the stopped call’s session choice and retrieves current evidence. A racing stop observes either a stoppable call or an already terminal one. Only one concurrent resume can take a stopped call forward.</p>
 <table><tr><th>Failure</th><th>Response</th></tr><tr><td>Malformed JSON, missing text, non-string text or whitespace-only text</td><td>400</td></tr><tr><td>Unknown call ID or path</td><td>404</td></tr><tr><td>Key reused with different text, resume outside stopped, stop after completion or execution instruction on a terminal call</td><td>409</td></tr></table>
 <p>Return an <code>error</code> string with the explanation and include <code>call_id</code> when the request identifies a call. Reject the request before dispatching work or changing its target. Validate the body first, then look up the target, then check the transition.</p></section>
 <section id="learning"><h2>Learning across calls</h2><p>A client uses ordinary call and follow-up text to teach, recall and correct. Step 1 supplies the five <code>WorkerPrompt</code> fields. Step 2 requires the packet for a fresh or resumed turn to carry current inputs, applicable preferences and the approved skill revisions with their steps and examples. Runtime prompt wording belongs to step 5.</p>
@@ -124,7 +124,7 @@ Content-Type: application/json
 <span class="keyword">def</span> ResumeOutcome (before after : CallStatus) (route : Route) (status : <span class="keyword">Nat</span>)
     (location : <span class="keyword">Option</span> <span class="keyword">String</span>) (usedPending : <span class="keyword">Bool</span>) : <span class="keyword">Prop</span> :=
   <span class="keyword">let</span> continued : <span class="keyword">Prop</span> := AcceptedDispatch route before.call.id after.call.id status location after.phase
-  <span class="keyword">let</span> valid : <span class="keyword">Prop</span> := continued ∧ usedPending = true
+  let valid : Prop := continued ∧ usedPending = true ∧ ExplicitResume before route
   <span class="keyword">let</span> rejected : <span class="keyword">Prop</span> := status = 409 ∧ after = before
   <span class="keyword">if</span> before.phase = .stopped <span class="keyword">then</span> valid <span class="keyword">else</span> rejected
 
@@ -151,11 +151,12 @@ Content-Type: application/json
 
 <span class="comment">/-&lt;contract&gt;busy code slot -&gt; queue the accepted call and recompute its route when released-/</span>
 <span class="keyword">def</span> BusyWorker (worker : Worker) (context : Context) (waiting : CallStatus)
-    (brain : Brain) (atRelease : Context) (nextRoute : Route) : <span class="keyword">Prop</span> :=
+    (brain : Brain) (atRelease : Context) (nextRoute : Route) (explicitResume : Bool) : Prop :=
   <span class="keyword">let</span> exclusive : <span class="keyword">Prop</span> := worker = .code ∨ worker = .computerUse
   <span class="keyword">let</span> occupied : <span class="keyword">Prop</span> := (context.slots (.worker worker)).activeCall ≠ none
   <span class="keyword">let</span> pending : <span class="keyword">Prop</span> := waiting.phase = .queued ∧ waiting.worker = some worker
-  <span class="keyword">let</span> rerouted : <span class="keyword">Prop</span> := ReclassifyOnDequeue brain waiting.call atRelease nextRoute
+  let rerouted : Prop := if explicitResume then ExplicitResume waiting nextRoute
+    else ReclassifyOnDequeue brain waiting.call atRelease nextRoute
   exclusive ∧ occupied → pending ∧ rerouted
 
 </code></pre></section><section class="widget"><header><span>modules/microservices/localhost/sapi4agent/sapi4agent.contract.lean (new file) · Lean 4 · part 3/3</span><button type="button" data-copy="src2">Copy</button></header><pre><code id="src2" class="lean"><span class="comment">/-&lt;contract&gt;fresh listing after restart -&gt; worker receives current listing rule and active procedure-/</span>
@@ -179,9 +180,29 @@ Content-Type: application/json
 <span class="keyword">def</span> SameSapp (before after : Entry Sapp) : <span class="keyword">Prop</span> :=
   NextRevision before after ∧ before.value.openPath = after.value.openPath
 
+/-&lt;contract&gt;judge sees the actual patch; install the reviewed contents only on approval-/
+def ReviewedFileOutcome (review : FileReview) (target : System.FilePath)
+    (base current installed : Option Text) (actualDiff : Text)
+    (verdict : Verdict) (checked : Bool) : Prop :=
+  review.path = target ∧ review.before = base ∧ review.diff = actualDiff ∧
+    match verdict with
+    | .approve =&gt; installed = (if checked &amp;&amp; current == base then some review.after else current)
+    | .criticize _ =&gt; installed = current
+
+/-&lt;contract&gt;reloading preserves episode tags and expectation kind, timing and due date-/
+def ReloadedMemory (saved loaded : Memory) : Prop :=
+  loaded.episodic = saved.episodic ∧ loaded.anticipatory = saved.anticipatory
+
+/-&lt;contract&gt;fixture and real workers receive the same service input through their selected adapter-/
+def HarnessInvocation (adapter : HarnessAdapter) (session : Option SessionId)
+    (expand : Array String → Array String) (command : String)
+    (argv : Array String) (packet stdin : Text) : Prop :=
+  command = adapter.executable ∧ stdin = packet ∧
+    argv = expand (if session.isSome then adapter.resumeArgs else adapter.newArgs)
+
 <span class="comment">/- IO -/</span>
 
 <span class="keyword">end</span> sapi4agent
-</code></pre></section></section><section id="verify"><h2>Verification and handoff</h2><p>The contract imports the exact step 1 source and type-checks with Lean 4.36.0. Eight concrete model examples passed. They cover endpoint methods, blank text, ignored calls, awaited slow resumes and background submission receipts. The contract is 2,007 tokens in o200k_base. Live HTTP and Codex behavior require the service implementation.</p><p>From a scratch directory containing both Lean files and the pinned toolchain file, run in PowerShell:</p><pre class="trace">$env:LEAN_PATH = (Get-Location).Path
+</code></pre></section></section><section id="verify"><h2>Verification and handoff</h2><p>The contract imports the exact step 1 source and type-checks with Lean 4.36.0. Eight concrete model examples passed. They cover endpoint methods, blank text, ignored calls, awaited slow resumes and background submission receipts. Live HTTP and worker behavior require the service implementation.</p><p>From a scratch directory containing both Lean files and the pinned toolchain file, run in PowerShell:</p><pre class="trace">$env:LEAN_PATH = (Get-Location).Path
 lean -o sapi4agent.spec.olean sapi4agent.spec.lean
 lean sapi4agent.contract.lean</pre><section class="widget"><header><span>Verification prompt</span><button type="button" data-copy="verify-prompt">Copy</button></header><pre><code id="verify-prompt" class="plain">Extract the matching step 1 and step 2 sources into a scratch directory with the spec4 lean-toolchain file. Run the PowerShell commands shown here. Compare each operation with the worked HTTP examples, including simultaneous keyed creation, stop and resume, queued corrections and learning after restart. Report passed, failed and unrun checks. Run runtime acceptance once the implementation is available.</code></pre></section><section class="widget"><header><span>Commit and push prompt</span><button type="button" data-copy="git-prompt">Copy</button></header><pre><code id="git-prompt" class="plain">In the intended spec4 checkout verify the remote, branch and diff. Stage only the reviewed step 2 contract and its approved step 1 prerequisite if needed. Commit with the human identity. Ask before pushing unless the human has explicitly authorized the established branch and remote. Report the result.</code></pre></section></section></main><script>for(const b of document.querySelectorAll('[data-copy]'))b.onclick=async()=>{const t=document.getElementById(b.dataset.copy).textContent;try{await navigator.clipboard.writeText(t)}catch{const a=document.createElement('textarea');a.value=t;document.body.append(a);a.select();const ok=document.execCommand('copy');a.remove();if(!ok){b.textContent='Select and copy';return}}b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)}</script></html>

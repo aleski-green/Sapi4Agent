@@ -77,7 +77,7 @@ def StopOutcome (before after : CallStatus) (status : Nat) (halted inQueue : Boo
 def ResumeOutcome (before after : CallStatus) (route : Route) (status : Nat)
     (location : Option String) (usedPending : Bool) : Prop :=
   let continued : Prop := AcceptedDispatch route before.call.id after.call.id status location after.phase
-  let valid : Prop := continued ∧ usedPending = true
+  let valid : Prop := continued ∧ usedPending = true ∧ ExplicitResume before route
   let rejected : Prop := status = 409 ∧ after = before
   if before.phase = .stopped then valid else rejected
 
@@ -104,11 +104,12 @@ def RequestFailure (bodyValid targetKnown transitionAllowed : Bool)
 
 /-<contract>busy code slot -> queue the accepted call and recompute its route when released-/
 def BusyWorker (worker : Worker) (context : Context) (waiting : CallStatus)
-    (brain : Brain) (atRelease : Context) (nextRoute : Route) : Prop :=
+    (brain : Brain) (atRelease : Context) (nextRoute : Route) (explicitResume : Bool) : Prop :=
   let exclusive : Prop := worker = .code ∨ worker = .computerUse
   let occupied : Prop := (context.slots (.worker worker)).activeCall ≠ none
   let pending : Prop := waiting.phase = .queued ∧ waiting.worker = some worker
-  let rerouted : Prop := ReclassifyOnDequeue brain waiting.call atRelease nextRoute
+  let rerouted : Prop := if explicitResume then ExplicitResume waiting nextRoute
+    else ReclassifyOnDequeue brain waiting.call atRelease nextRoute
   exclusive ∧ occupied → pending ∧ rerouted
 
 /-<contract>fresh listing after restart -> worker receives current listing rule and active procedure-/
@@ -131,6 +132,26 @@ def PreferenceReceipt (scope : CorrectionScope) (before after : Entry Preference
 /-<contract>add a filter to the existing review app -> original link opens the revised app-/
 def SameSapp (before after : Entry Sapp) : Prop :=
   NextRevision before after ∧ before.value.openPath = after.value.openPath
+
+/-<contract>judge sees the actual patch; install the reviewed contents only on approval-/
+def ReviewedFileOutcome (review : FileReview) (target : System.FilePath)
+    (base current installed : Option Text) (actualDiff : Text)
+    (verdict : Verdict) (checked : Bool) : Prop :=
+  review.path = target ∧ review.before = base ∧ review.diff = actualDiff ∧
+    match verdict with
+    | .approve => installed = (if checked && current == base then some review.after else current)
+    | .criticize _ => installed = current
+
+/-<contract>reloading preserves episode tags and expectation kind, timing and due date-/
+def ReloadedMemory (saved loaded : Memory) : Prop :=
+  loaded.episodic = saved.episodic ∧ loaded.anticipatory = saved.anticipatory
+
+/-<contract>fixture and real workers receive the same service input through their selected adapter-/
+def HarnessInvocation (adapter : HarnessAdapter) (session : Option SessionId)
+    (expand : Array String → Array String) (command : String)
+    (argv : Array String) (packet stdin : Text) : Prop :=
+  command = adapter.executable ∧ stdin = packet ∧
+    argv = expand (if session.isSome then adapter.resumeArgs else adapter.newArgs)
 
 /- IO -/
 

@@ -11,7 +11,7 @@ build-depends: base >=4.16 && <5, aeson >=2, async, bytestring, directory, filep
 -- sapi4agent brain METHOD             reads one JSON request and writes one JSON value
 -- Inside FOLDER, edit prompts.toml, manifest.toml, connect.toml, or supply brain.hs / brain.exe
 -- (brain on Unix). A custom executable takes METHOD as its only argument.
--- Configure the Codex CLI with SAPI_CODEX. It receives the turn packet on stdin.
+-- connect.toml selects the worker program, argument templates and JSONL event fields.
 module Main where
 
 import Control.Applicative ((<|>))
@@ -105,7 +105,7 @@ instance FromJSON Store
 emptyStore = Store [] (obj []) (obj [])
 getCall i = find ((==i) . call_id) . calls
 replace c s = s {calls = map (\x -> if call_id x == call_id c then c else x) (calls s)}
-snapshot c = obj ["call_id" .= call_id c,"state" .= (if state c=="waiting-input" then "running" else state c),"worker" .= worker c,"log" .= progress c,"result" .= result c]
+snapshot c = obj ["call_id" .= call_id c,"state" .= (case state c of "waiting-input" -> "running"; "resume-queued" -> "queued"; other -> other),"worker" .= worker c,"log" .= progress c,"result" .= result c]
 ref typ ident = obj ["parent_type" .= (typ::Text),"parent_id" .= (ident::Text)]
 sample = Call "example" "Hello" "queued" "fast" "extrinsic" (ref "sapi" "self") [] [] Nothing Nothing
 
@@ -115,9 +115,6 @@ defaults = obj $ zip (map key roles) $ map String
    "Use the current input, saved preferences and relevant skills to produce the requested output. Use a worked example only as an illustration. A one-time exception overrides the saved preference for this call. When asked for fields or a draft, return them directly. Honor later instructions in pending, including a request for a narrower result. Verify any claimed external actions.",
    "Propose a complete candidate for review. Preserve the active id and open path. For a skill supply trigger, steps and workedExample. Record an explicitly taught preference separately in updates on the same turn. When revising a skill, copy unrelated steps and example details verbatim. For a sapp revise the current HTML supplied in the catalog and return its full replacement in value.html. Address specific judge feedback.",
    "Review the proposed change against the request, previous version and interface check. Reply with JSON {verdict: approve or criticize, rationale: string}."]
-profiles = obj $ zipWith (\role (model,effort) -> (key role,obj ["model" .= (model::Text),"effort" .= (effort::Text),
-   "mode" .= String (if role=="do" then "workspace-write" else "read-only")])) roles
-   [("gpt-6.1-terra","medium"),("gpt-6.2-sol","high"),("gpt-6.2-sol","medium"),("gpt-6.2-astra","high"),("gpt-6.2-sol","xhigh")]
 has t = any (\p -> p `T.isInfixOf` T.toLower t)
 wordsOf = T.words . T.map (\c -> if isAlphaNum c then c else ' ') . T.toCaseFold
 tokens = filter useful . map (\w -> fromMaybe w (T.stripSuffix "s" w)) . wordsOf
@@ -189,7 +186,7 @@ defaultBrain method p = case method of
   "correctionScope" -> String $ if has input ["from now on","in future","always","going forward","remember"] then "futureCalls"
       else if has input ["this time","only","this form","this call"] then "thisCall" else "clarify"
   "extractMemo" -> toJSON $ obj ["kind" .= String "episodic","id" .= field c "call_id","value" .= obj
-      ["meaning" .= T.unlines [subject,str (field c "result")],"experiencedAt" .= field p "now"]] : items (field p "updates")
+      ["meaning" .= T.unlines [subject,str (field c "result")],"experiencedAt" .= field p "now","tags" .= items (field p "tags")]] : items (field p "updates")
   "updateEpisodic" -> toJSON (items (field p "history") ++ [field p "entry"])
   "consolidateMemo" -> foldl' merge mem (items (field p "batch"))
   "needUpdate" -> Bool (str (field p "worker")=="code")
@@ -342,32 +339,60 @@ signal rt = void (tryPutMVar (wake rt) ())
 packet s c = ["context" .= s,"call" .= c]
 route rt s c = do
   evidence <- brain rt "retrieve" (packet s c)
-  r <- brain rt "callSolver" (("findings",evidence):packet s c)
-  selected <- maybe (fail "Unknown route") pure (parseRoute r)
-  case selected of
-    Resume w sid | not ((worker c==w && session c==Just sid) || field (sessions s) (key w)==String sid) ->
-      fail "Brain selected a session outside its worker slot"
-    _ -> pure ()
-  pure (routeWorker selected,selected,evidence)
+  if state c=="resume-queued" then do
+    let w=fromMaybe "fast" (nonempty (worker c))
+    pure (w,maybe (Start w) (Resume w) (session c),evidence)
+  else do
+    r <- brain rt "callSolver" (("findings",evidence):packet s c)
+    selected <- maybe (fail "Unknown route") pure (parseRoute r)
+    case selected of
+      Resume w sid | not ((worker c==w && session c==Just sid) || field (sessions s) (key w)==String sid) ->
+        fail "Brain selected a session outside its worker slot"
+      _ -> pure ()
+    pure (routeWorker selected,selected,evidence)
 
 metadataMark = "\n---SAPI-METADATA---\n"
 protocol role = T.unlines
   [ "Follow packet.roleInstructions and the current request. Use relevant records and supplied inputs. Preserve current-call exceptions without storing them. Reuse the id of a revised record. Emit an explicit durable preference in updates when taught one."
-  , "updates is an array of {kind,id,value}. Value fields by kind: preferences {appliesTo,instruction}, entities {name,attributes}, associations {sourceId,relation,targetId}, anticipatory {meaning,due}."
+  , "updates is an array of {kind,id,value}. Value fields by kind: preferences {appliesTo,instruction}, entities {name,attributes}, associations {sourceId,relation,targetId}, anticipatory {kind,meaning,relevance,due}. Kinds: task, hypothesis, doubt, plannedEvent, prediction. Relevance: {kind:unscheduled}, {kind:atTime,atMs} or {kind:window,fromMs,untilMs}. Times are nonnegative integer milliseconds; due may be null. Include episode tags as a top-level array of strings named tags in the response metadata."
   , if role=="code" then "Return exactly one JSON object {result,updates,candidate:{kind,id,value}}. Supply complete skill values {trigger,steps,workedExample}, sapp values {purpose,html}, prompt values {role,text}, or brain values {source}. Use kinds skills, sapps, prompts, brain respectively. Submit the change for activation through candidate; never write live state directly."
     else "Return the user-facing result verbatim as plain text. After it put a separate line ---SAPI-METADATA--- and JSON {\"updates\":[],\"needsInput\":false}. Set needsInput true for a background task that must wait for an answer. Put only the requested output above the separator."
   ]
 -- Stream JSONL so status, session continuity and cancellation work during long turns.
-codex rt role sid payload onEvent = do
-  cfg <- readSettings (folder rt </> "connect.toml")
-  let setting k = fromMaybe (field (field profiles (key role)) (key k)) (lookup ("profiles."<>role,k) cfg)
-      val k = T.unpack (str (setting k))
-      prefix = map (T.unpack . str) (items (setting (if isJust sid then "resumeArgs" else "newArgs")))
-      cmd = if null prefix then ["exec"] ++ ["resume" | isJust sid] else prefix
-      sandbox = if val "mode"=="yolo" then ["--dangerously-bypass-approvals-and-sandbox"] else ["-c","sandbox_mode="++show (val "mode")]
-      args = cmd ++ ["--json","--skip-git-repo-check","-m",val "model","-c","model_reasoning_effort="++show (val "effort")]
-             ++ sandbox ++ maybe [] (pure . T.unpack) sid ++ ["-"]
-  cli <- fromMaybe (maybe "codex" (T.unpack . str) (lookup ("","executable") cfg)) <$> lookupEnv "SAPI_CODEX"
+llmharness rt role sid payload onEvent = do
+  cfg <- connectSettings (folder rt)
+  let get section k = lookup (section,k) cfg
+      required section k = maybe (fail ("Missing adapter field: "++T.unpack k)) pure (get section k)
+      eventSetting k = str <$> required "harness" k
+      setting k = get ("profiles."<>role) k <|> get "defaults" k
+      vars = [("role",role),("session",fromMaybe "" sid)] ++
+             [(k,t) | ((section,k),String t) <- cfg,section=="profiles."<>role]
+      render arg = foldl' (\v (k,t) -> T.replace ("{"<>k<>"}") t v) arg vars
+      expand (String arg) = do
+        let token = T.stripPrefix "{" arg >>= T.stripSuffix "}"
+            resolve "flags" = setting "mode" >>= get "modes" . str
+            resolve k = setting k
+        case token >>= resolve of
+          Just (Array values) -> mapM stringArg (foldr (:) [] values)
+          Nothing | token==Just "flags" -> fail "Unknown adapter mode"
+          _ -> pure [T.unpack (render arg)]
+      expand _ = fail "Adapter arguments must be strings"
+      stringArg (String t) = pure (T.unpack (render t))
+      stringArg _ = fail "Adapter arguments must be strings"
+      at path event = foldl' field event (map key (T.splitOn "." path))
+  command <- required "" "executable"
+  override <- maybe (pure Nothing) (lookupEnv . T.unpack . str) (get "" "executableEnv")
+  let cli = fromMaybe (T.unpack (str command)) override
+  template <- required "harness" (if isJust sid then "resumeArgs" else "newArgs")
+  unless (isArray template) (fail "Adapter argv must be an array")
+  args <- concat <$> mapM expand (items template)
+  typ <- eventSetting "typePath"
+  started <- eventSetting "sessionEvent"; sessionKey <- eventSetting "sessionPath"
+  progressEvent <- eventSetting "progressEvent"; progressKey <- eventSetting "progressPath"
+  replied <- eventSetting "replyEvent"; replyKey <- eventSetting "replyPath"
+  let matchKind event = case get "harness" "replyKindPath" of
+        Nothing -> True
+        Just path -> Just (at (str path) event)==get "harness" "replyKind"
   let p = (proc cli args){cwd=Just (folder rt),std_in=CreatePipe,std_out=CreatePipe,std_err=CreatePipe,create_group=True,use_process_jobs=True}
   withCreateProcess p $ \(Just hin) (Just hout) (Just herr) ph ->
     withAsync (B.hGetContents herr) $ \errors -> do
@@ -379,11 +404,10 @@ codex rt role sid payload onEvent = do
               Just l -> case decodeStrict' l of
                 Nothing -> loop lastMsg
                 Just event -> do
-                  let item=field event "item"; typ=str (field event "type")
-                  when (typ=="thread.started") $ onEvent (str (field event "thread_id")) ""
-                  when (typ=="item.started") $ onEvent "" (str (field item "type"))
-                  let message = typ=="item.completed" && field item "type"=="agent_message"
-                  loop (if message then str (field item "text") else lastMsg)
+                  let eventType = str (at typ event)
+                  when (eventType==started) $ onEvent (str (at sessionKey event)) ""
+                  when (eventType==progressEvent) $ onEvent "" (str (at progressKey event))
+                  loop (if eventType==replied && matchKind event then str (at replyKey event) else lastMsg)
       out <- loop ""
       exitCode <- waitForProcess ph
       err <- wait errors
@@ -430,7 +454,7 @@ turn rt c r evidence = do
   forM_ (items (field context "skills")) $ \skill -> notify rt (call_id c) w "" ("Loaded " <> revisionTag skill)
   manage <- brain rt "needUpdate" input
   apps <- if w=="code" then mapM (appSource rt) (records (memory s) "sapps") else pure []
-  let ask role sid p = codex rt role sid p (notify rt (call_id c) role)
+  let ask role sid p = llmharness rt role sid p (notify rt (call_id c) role)
       again attempt sid feedback = do
         let task = obj ["packet" .= context,"feedback" .= feedback,
                        "brainContract" .= if w=="code" then contract else Null,
@@ -443,11 +467,11 @@ turn rt c r evidence = do
             candidate = field answer "candidate"
         if candidate==Null || manage/=Bool True then pure answer else do
           review <- E.try $ do
-            activation <- stage rt candidate
+            (fileReview,activation) <- stage rt candidate
             latest <- readMVar (store rt)
             let old = records (memory latest) (key (str (field candidate "kind")))
-                prompt = obj ["instructions" .= field prompts "judge","request" .= request c,
-                              "previous" .= old,"candidate" .= candidate,"memoryUpdates" .= permitted,"interfaceChecked" .= True]
+                prompt = obj (fileReview ++ ["instructions" .= field prompts "judge","request" .= request c,
+                              "previous" .= old,"candidate" .= candidate,"memoryUpdates" .= permitted,"interfaceChecked" .= True])
             verdict <- decodeMsg <$> ask "judge" Nothing (jsonText prompt)
             unless (field verdict "verdict"=="approve") (fail (T.unpack (str (field verdict "rationale"))))
             activation
@@ -479,42 +503,55 @@ track root path = do
     ExitSuccess -> pure ()
     ExitFailure 1 -> checked ["-c","user.name=Sapi","-c","user.email=sapi@localhost","commit","--quiet","--only","-m","Update "++path,"--",path]
     _ -> fail err
+-- Snapshot one managed file, show the judge its Git diff, and install those same bytes.
 stage rt cand = do
   let kind = str (field cand "kind"); ident = str (field cand "id"); v = field cand "value"
       t k = str (field v k)
-      write path content = atomic path (L.fromStrict (TE.encodeUtf8 content))
+      readActive path = do
+        exists <- doesFileExist path
+        if exists then Just <$> B.readFile path else pure Nothing
   unless (safeId ident) (fail "Candidate needs a URL-safe id")
-  case kind of
-    "skills" | all (not . T.null . t) ["trigger","workedExample"] && not (null (items (field v "steps"))) -> pure $ do
-      let rel="skills" </> T.unpack ident </> "skill.json"
-      createDirectoryIfMissing True (takeDirectory (folder rt </> rel))
-      atomic (folder rt </> rel) (encode cand)
-      track (folder rt) rel
-      pure [cand]
+  (rel,render,entries) <- case kind of
+    "skills" | all (not . T.null . t) ["trigger","workedExample"] && not (null (items (field v "steps"))) ->
+      pure ("skills/" ++ T.unpack ident ++ "/skill.json",pure (jsonText cand),[cand])
     "sapps" | not (T.null (t "html")) -> do
-      let rel = T.unpack (appOpenPath ident)
-      pure $ do
-        createDirectoryIfMissing True (takeDirectory (folder rt </> rel))
-        write (folder rt </> rel) (t "html")
-        track (folder rt) rel
-        pure [change "value" (obj ["openPath" .= rel,"purpose" .= t "purpose"]) cand]
-    "prompts" | t "role" `elem` roles && not (T.null (t "text")) -> pure $ do
-      active <- managedPrompts rt
-      let revised = change (key (t "role")) (String (t "text")) active
-      write (folder rt </> "prompts.toml") (renderPrompts revised)
-      track (folder rt) "prompts.toml"
-      pure []
-    "brain" | not (T.null (t "source")) -> do
-      n <- fresh
-      let path = scratch rt </> T.unpack n <.> "hs"
-      write path (t "source")
-      asCommand (scratch rt) path >>= verify
-      pure (write (folder rt </> "brain.hs") (t "source") >> track (folder rt) "brain.hs" >> pure [])
+      let path = appOpenPath ident
+      pure (T.unpack path,pure (t "html"),[change "value" (obj ["openPath" .= path,"purpose" .= t "purpose"]) cand])
+    "prompts" | t "role" `elem` roles && not (T.null (t "text")) -> do
+      let revised = renderPrompts . change (key (t "role")) (String (t "text")) <$> managedPrompts rt
+      pure ("prompts.toml",revised,[])
+    "brain" | not (T.null (t "source")) -> pure ("brain.hs",pure (t "source"),[])
     _ -> fail "Invalid candidate payload"
+  let target = folder rt </> rel
+  before <- readActive target
+  after <- render
+  patch <- withScratch $ \dir -> do
+    let old = dir </> "a" </> rel; new = dir </> "b" </> rel
+    createDirectoryIfMissing True (takeDirectory old)
+    createDirectoryIfMissing True (takeDirectory new)
+    forM_ before (B.writeFile old)
+    B.writeFile new (TE.encodeUtf8 after)
+    when (kind=="brain") (asCommand dir new >>= verify)
+    let args = ["-c","core.autocrlf=false","diff","--no-index","--no-prefix","--no-ext-diff","--no-textconv","--text","--","a","b"]
+    -- Keep CRLF bytes in patch hunks, including when the service runs on Windows.
+    withCreateProcess ((proc "git" args){cwd=Just dir,std_out=CreatePipe}) $ \_ (Just out) _ ph -> do
+      bytes <- B.hGetContents out
+      code <- waitForProcess ph
+      unless (code `elem` [ExitSuccess,ExitFailure 1]) (fail ("git diff: "++show code))
+      either (fail . show) pure (TE.decodeUtf8' bytes)
+  let review = ["path" .= rel,"diff" .= patch,"before" .= fmap TE.decodeUtf8 before,"after" .= after]
+      activate = do
+        current <- readActive target
+        unless (current==before) (fail ("File changed during review: "++rel))
+        createDirectoryIfMissing True (takeDirectory target)
+        atomic target (L.fromStrict (TE.encodeUtf8 after))
+        track (folder rt) rel
+        pure entries
+  pure (review,activate)
 
-remember rt s c updates = do
+remember rt s c updates tags = do
   now <- millis
-  batch <- items <$> brain rt "extractMemo" (["now" .= now,"updates" .= updates] ++ packet s c)
+  batch <- items <$> brain rt "extractMemo" (["now" .= now,"updates" .= updates,"tags" .= tags] ++ packet s c)
   let attach e = change "causedBy" (String (call_id c)) (change "parent" (ref "call" (call_id c)) e)
       entries = map attach (filter (safeId . str . flip field "id") batch)
       episodes = filter ((=="episodic") . flip field "kind") entries
@@ -534,7 +571,7 @@ finish rt initial outcome = transaction rt $ \s -> do
                 | otherwise = "succeeded"
           final = (settled phase (Just (str (field answer "result")))){pending=rest}
           updates = filter (\e -> field e "kind" `elem` ["preferences","entities","associations","anticipatory","sapps","skills"]) (items (field answer "updates"))
-      mem <- remember rt s final updates
+      mem <- remember rt s final updates [tag | String tag <- items (field answer "tags")]
       pure ((replace final s){memory=mem},())
 
 launch rt (c,r,evidence) = do
@@ -552,17 +589,17 @@ launch rt (c,r,evidence) = do
   putMVar gate ()
 pump rt = forever $ do
   takeMVar (wake rt)
-  queued <- filter ((=="queued") . state) . calls <$> readMVar (store rt)
+  queued <- filter ((`elem` ["queued","resume-queued"]) . state) . calls <$> readMVar (store rt)
   forM_ queued $ \entry -> do
     job <- transaction rt $ \s -> do
       c <- requireCall s (call_id entry)
-      if state c/="queued" then pure (s,Nothing) else do
+      if state c `notElem` ["queued","resume-queued"] then pure (s,Nothing) else do
         planned <- E.try (route rt s c)
         case planned of
           Left (e::E.IOException) -> pure (replace c{state="failed",result=Just (T.pack (show e))} s,Nothing)
           Right (w,r,evidence) -> do
             let busy = any (\x -> worker x==w && state x `elem` ["running","stopping","waiting-input"]) (calls s)
-                next = c {worker=w,state=if busy then "queued" else "running"}
+                next = c {worker=w,state=if busy then state c else "running"}
             pure (replace next s,if busy then Nothing else Just (next,r,evidence))
     mapM_ (launch rt) job
 admit rt ident input source = transaction rt $ \s -> case getCall ident s of
@@ -612,8 +649,7 @@ api rt req = do
       c <- transaction rt $ \s -> do
         old <- requireCall s i
         unless (state old=="stopped") (reject status409 "Call is not stopped")
-        (w,_,_) <- route rt s old
-        let next=old{state="queued",worker=w}
+        let next=old{state="resume-queued",worker=fromMaybe "fast" (nonempty (worker old))}
         pure (replace next s,next)
       dispatch rt c
     ("POST",["v1","calls",i,"stop"]) -> do
@@ -657,6 +693,21 @@ readSettings path = do
   multiline _ [] = ([],[])
   multiline delim (x:xs) = let (before,end)=T.breakOn delim x
                            in if T.null end then let (ys,zs)=multiline delim xs in (x:ys,zs) else ([before],xs)
+-- A self-contained agent configuration wins; older partial profiles inherit adapter defaults.
+connectSettings root = do
+  let path = root </> "connect.toml"
+  local <- readSettings path
+  if isJust (lookup ("harness","typePath") local) then pure local else do
+    override <- lookupEnv "SAPI_ADAPTER"
+    exe <- getExecutablePath
+    let paths = maybe [takeDirectory exe </> "connect.toml","implementation" </> "connect.toml","connect.toml"] pure override
+    available <- filterM doesFileExist paths
+    templates <- filterM (fmap (isJust . lookup ("harness","typePath")) . readSettings) available
+    template <- maybe (fail "Provide an agent connect.toml or set SAPI_ADAPTER to an adapter TOML file") pure (listToMaybe templates)
+    exists <- doesFileExist path
+    unless exists (B.readFile template >>= atomic path . L.fromStrict)
+    (local ++) <$> readSettings template
+
 renderPrompts p = T.unlines ("[roles]":[r<>" = "<>jsonText (field p (key r)) | r<-roles])
 loadRoles rt name fallback = do
   kv <- readSettings (folder rt </> name)
@@ -674,7 +725,7 @@ serve dir requestedPort = withScratch $ \tmp -> do
   withBinaryFile (root </> ".lock") AppendMode $ \lock -> do
     ok <- Lock.hTryLock lock Lock.ExclusiveLock
     unless ok (fail "Folder already in use")
-    cfg <- readSettings (root </> "connect.toml")
+    cfg <- connectSettings root
     let configured = lookup ("","port") cfg >>= readMaybe . T.unpack . jsonText
         port = fromMaybe 8170 (requestedPort <|> configured)
     unless (port>0 && port<=65535) (fail "Invalid port")
@@ -697,8 +748,6 @@ serve dir requestedPort = withScratch $ \tmp -> do
     initFile "anticipatory.json" "[]"
     initFile "episodic.jsonl" ""
     initFile "manifest.toml" "[roles]\n"
-    initFile "connect.toml" ("port = "<>T.pack (show port)<>"\nexecutable = \"codex\"\n"<>T.concat
-      ["\n[profiles."<>r<>"]\n"<>T.unlines [K.toText k<>" = "<>jsonText (field (field profiles (key r)) k) | k<-["model","effort","mode"]] | r<-roles])
     let pulse = forever $ do
           threadDelay 1000000
           E.catch (do i<-fresh; m<-admit rt i "" "intrinsic"; forM_ m (const (signal rt))) (\(e::E.IOException)->hPrint stderr e)

@@ -139,7 +139,7 @@ id = 'held'
 action = 'wait'
 path = '/v1/calls/held'
 id = 'held'
-liveRoles = ["do"]
+workerRoles = ["do"]
 states = ["succeeded"]
 has = ["Z-54"]
 

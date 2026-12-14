@@ -60,7 +60,6 @@ snapshot :: Call -&gt; J
 ref :: Text -&gt; Text -&gt; J
 sample :: Call
 defaults :: J
-profiles :: J
 has :: Foldable t =&gt; Text -&gt; t Text -&gt; Bool
 wordsOf :: Text -&gt; [Text]
 tokens :: Text -&gt; [Text]
@@ -107,7 +106,7 @@ persist :: FilePath -&gt; Store -&gt; Store -&gt; IO ()
 transaction :: Runtime -&gt; (Store -&gt; IO (Store, b)) -&gt; IO b
 signal :: Runtime -&gt; IO ()
 route :: Runtime -&gt; Store -&gt; Call -&gt; IO (Text, Route, J)
-codex :: Runtime -&gt; Text -&gt; Maybe Text -&gt; Text -&gt; (Text -&gt; Text -&gt; IO ()) -&gt; IO Text
+llmharness :: Runtime -&gt; Text -&gt; Maybe Text -&gt; Text -&gt; (Text -&gt; Text -&gt; IO ()) -&gt; IO Text
 reject :: Status -&gt; Text -&gt; IO a
 requireCall :: Store -&gt; Text -&gt; IO Call
 notify :: Runtime -&gt; Text -&gt; Text -&gt; Text -&gt; Text -&gt; IO ()
@@ -115,14 +114,15 @@ decodeWorker :: Text -&gt; IO J
 appSource :: Runtime -&gt; Value -&gt; IO J
 turn :: ToJSON v =&gt; Runtime -&gt; Call -&gt; Route -&gt; v -&gt; IO J
 track :: [Char] -&gt; String -&gt; IO ()
-stage :: Runtime -&gt; Value -&gt; IO (IO [Value])
-remember :: (ToJSON v1, ToJSON v2) =&gt; Runtime -&gt; v1 -&gt; Call -&gt; v2 -&gt; IO J
+stage :: KeyValue e a =&gt; Runtime -&gt; Value -&gt; IO ([a], IO [Value])
+remember :: (ToJSON v1, ToJSON v2, ToJSON v3) =&gt; Runtime -&gt; v1 -&gt; Call -&gt; v2 -&gt; v3 -&gt; IO J
 finish :: Runtime -&gt; Call -&gt; Either E.SomeException J -&gt; IO ()
 launch :: ToJSON v =&gt; Runtime -&gt; (Call, Route, v) -&gt; IO ()
 pump :: Runtime -&gt; IO b
 admit :: Runtime -&gt; Text -&gt; Text -&gt; Text -&gt; IO (Maybe Call)
 dispatch :: Runtime -&gt; Call -&gt; IO W.Response
 api :: Runtime -&gt; W.Request -&gt; IO W.Response
+connectSettings :: [Char] -&gt; IO [((Text, Text), Value)]
 readSettings :: FilePath -&gt; IO [((Text, Text), Value)]
 loadRoles :: Runtime -&gt; FilePath -&gt; J -&gt; IO J
 managedPrompts :: Runtime -&gt; IO J

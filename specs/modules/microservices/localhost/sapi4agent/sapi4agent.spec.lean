@@ -35,7 +35,24 @@ structure HarnessProfile where
   newArgs : Array String
   resumeArgs : Array String
 
+/- connect.toml owns the provider command, model profiles and JSONL event mappings.
+   Use the simulated llmharness fixture by default. Run the real adapter only on an
+   explicit request and after the mock suite and its focused checks pass. -/
+structure HarnessAdapter where
+  executable : String
+  newArgs : Array String
+  resumeArgs : Array String
+  typePath : String
+  sessionEvent : String
+  sessionPath : String
+  progressEvent : String
+  progressPath : String
+  replyEvent : String
+  replyPath : String
+  replyFilter : Option (String × String)
+
 structure Config where
+  adapter : HarnessAdapter
   host : {s : String // s = "127.0.0.1"}
   port : {n : Nat // 0 < n ∧ n ≤ 65535}
   beatsPerMinute : {n : Nat // n = 60}
@@ -152,6 +169,7 @@ structure CallStatus where
   call : CallData
   phase : Phase
   worker : Option Worker
+  session : Option SessionId := none
   log : List Text
   result : Option Text
 
@@ -214,9 +232,12 @@ def DispatchMode (route : Route) (mode : Dispatch) : Prop :=
     | .fast | .slow => mode = .awaitReply
     | .computerUse | .code => mode = .submit
 
-/-<proposition>resumption targets the session owned by the selected slot-/
-def ResumeMatchesSlot (context : Context) (worker : Worker) (session : SessionId) : Prop :=
-  (context.slots (.worker worker)).session = some session
+/-<proposition>an explicit resume continues this call or starts a fresh session for it-/
+def ExplicitResume (call : CallStatus) (route : Route) : Prop :=
+  match call.session, route with
+  | some saved, .resume worker target => call.worker = some worker ∧ target = saved
+  | none, .start worker => worker = call.worker.getD .fast
+  | _, _ => False
 
 /-<proposition>idle ticks preserve all state and create no work-/
 def IdlePulse (brain : Brain) (nowMs : Timestamp) (before after : Context)
@@ -276,6 +297,12 @@ def CorrectPreference (scope : CorrectionScope) (before after : Entry Preference
     let revised : Prop := NextRevision before after ∧ after.value.appliesTo = before.value.appliesTo
     revised ∧ after.value.instruction = instruction
 
+structure FileReview where
+  path : System.FilePath
+  before : Option Text
+  after : Text
+  diff : Text
+
 inductive Verdict where
   | approve | criticize (feedback : Text)
 
@@ -297,6 +324,6 @@ structure Runtime where
   resume : CallId → IO (Option CallStatus)
   persistSerialized : MemoBatch → IO Unit
   verifyContract : System.FilePath → IO Bool
-  reviewDiff : Text → IO Verdict
+  reviewDiff : FileReview → IO Verdict
 
 end sapi4agent

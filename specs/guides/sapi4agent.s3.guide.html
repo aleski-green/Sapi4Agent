@@ -2,1048 +2,1274 @@
 <html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1"><title>sapi4agent · v0.2.0 · step 3</title>
 <style>
 :root{color-scheme:light;--ink:#172c32;--blue:#166061;--line:#cbd9d5}*{box-sizing:border-box}body{margin:0;background:#f6f7f3;color:var(--ink);font:16px/1.55 system-ui,sans-serif}main{max-width:980px;margin:auto;padding:40px clamp(16px,4vw,52px) 80px}h1{font-size:clamp(2.3rem,7vw,4rem);letter-spacing:-.05em;line-height:1.05;margin:12px 0}h2{font-size:1.6rem;margin:2.4rem 0 .5rem;letter-spacing:-.03em}h3{margin-bottom:.15rem}p{max-width:80ch}.meta,.keyword{color:var(--blue)}.meta{font-weight:700}.literal{color:#7c4210}.comment{color:#52646a;font-style:italic}a{color:var(--blue)}nav{display:flex;gap:1.2rem;flex-wrap:wrap;margin:1.6rem 0}table{border-collapse:collapse;width:100%}td,th{padding:.6rem;text-align:left;border-bottom:1px solid var(--line);vertical-align:top}th{font-size:.86rem}pre{overflow:auto;line-height:1.45;padding:14px;margin:0}code,pre{font: .88rem/1.5 ui-monospace,Consolas,monospace}section.widget,.trace{border:1px solid var(--line);background:white;border-radius:6px;overflow:hidden;margin:1rem 0}header{display:flex;gap:12px;align-items:center;justify-content:space-between;background:#e9efeb;font-size:.8rem;padding:8px 12px;overflow-wrap:anywhere}button{font:inherit;color:var(--blue);background:white;border:1px solid var(--line);border-radius:4px;padding:5px 12px;cursor:pointer}.plain{white-space:pre-wrap}#http table code{overflow-wrap:anywhere}.scroll{overflow-x:auto}
-</style><main><div class="meta">v0.2.0 / step 3 executable tests</div><h1>Testing the second request</h1>
-<p>The first live case teaches a Sapi how to fill a listing form, restarts its process on the same folder, and sends a new listing. It checks the address in the returned draft, the skill revision in the log, and the effect of a correction on the next form.</p>
-<nav><a href="../README.md">Run the test suite</a><a href="#cases">Live scenarios</a><a href="#source">Source and fixtures</a><a href="#verify">Verification</a></nav>
-<h2>Run the checks</h2><p>Extract the ZIP and open PowerShell in the folder containing <code>lakefile.toml</code>. The build uses the pinned Lean 4.36.0 toolchain and fetches the pinned LSpec and LeanWs dependencies. The bundle contains both upstream model files and the shared spec4 TestEnv.</p>
-<pre class="trace">lake build
-$runner = 'modules/microservices/localhost/sapi4agent/sapi4agent.test.lean'
-lake env lean --run $runner --check
-lake env lean --run $runner --transport-check 45392
-lake env lean --run $runner --codex-check</pre>
-<p>The fixture and model check exits after eight assertions. The transport check starts the shared echo server on an unused loopback port, sends a POST, stops the process, restarts it, sends another POST and checks the response each time.</p>
-<h2>Required Codex sessions</h2><table><tr><th>Agency</th><th>Exact model ID</th><th>Reasoning effort</th></tr><tr><td>fast</td><td>gpt-6.1-terra</td><td>medium</td></tr><tr><td>slow</td><td>gpt-6.2-sol</td><td>high</td></tr><tr><td>do</td><td>gpt-6.2-sol</td><td>medium</td></tr><tr><td>code</td><td>gpt-6.2-astra</td><td>high</td></tr><tr><td>judge</td><td>gpt-6.2-sol</td><td>xhigh</td></tr></table>
-<p>The runner copies <code>connect.toml</code> into each live Sapi folder. Each required worker uses a real <code>codex exec --json</code> session. The verifier checks the original CLI rollout for the test folder, call, generation, role, model, effort, usage and completed response. Missing evidence fails the case. The second listing must use a fresh thread whose input contains the saved skill and current property details. Its final output must contain the draft returned over HTTP.</p>
-<p>The launcher prefixes each test worker packet with <code>[sapi-live GENERATION CALL_ID ROLE]</code> on its own line and records the CLI thread UUID in <code>.sapi-live/GENERATION/CALL_ID/ROLE.thread</code> before reporting success. The bundle README gives the complete launcher contract. Validation errors, ignored inputs and stored autoreplies can still be handled locally.</p>
-<p><code>--codex-check</code> runs five real model probes using the installed CLI and authentication. The do probe fills listing B-42 from a supplied preference. The six HTTP scenarios additionally exercise persistence and routing in the actual service.</p>
-<section id="cases"><h2>Six live scenarios</h2><table><tr><th>Fixture</th><th>Pass condition</th></tr>
-<tr><td>learn-restart-correct</td><td>Listing B receives its own property address. A one-form exception leaves C’s rule intact. After a durable change and restart, D uses its correspondence address. A revised skill appears on E with a higher revision and changed summary. Prior episodes remain an exact prefix of the history.</td></tr>
-<tr><td>app-reopen</td><td>Read the generated HTML at its requested open path. After restart and an update, the same file contains its original title and the requested filter label.</td></tr>
-<tr><td>bad-input</td><td>Malformed and blank submissions return 400. Looking up the rejected call and resuming an unknown call both return 404.</td></tr>
-<tr><td>stop-follow-resume</td><td>A busy computer-use slot queues a second call. Stop the queued call. Ask the active call for progress, stop it, supply a missing ID, and resume the original call. The result includes that ID.</td></tr>
-<tr><td>key-retry</td><td>Two concurrent submissions with the same key return the same call identity. Reusing that key with different text returns 409. The original result remains available.</td></tr>
-<tr><td>local-and-ignored</td><td>A connection to the machine’s non-loopback IPv4 address fails. The ignored signal returns an empty 204. Fast and slow sample calls both return completed 200 replies.</td></tr></table>
-<h3>Run with a service build</h3><pre class="trace">lake env lean --run $runner --live 45392 'C:/path/to/foreground-service.exe'</pre>
-<p>Supply a verification launcher that runs the actual service in the foreground. The runner sets its working directory to a fresh temporary Sapi folder for each scenario. It passes the port, scenario name and restart generation through <code>SAPI_TEST_PORT</code>, <code>SAPI_TEST_CASE</code> and <code>SAPI_TEST_GENERATION</code>. These are test-launcher conventions. Extra command-line arguments are passed through.</p>
-<p>Configure synthetic forms, a computer-use turn that waits for missing input, known fast/slow and ignored requests, and fresh worker session history on restart. Preserve the Sapi folder so saved memory and skills carry the task. The launcher must exercise the real agent’s routing, storage and prompt assembly. The ZIP README describes the profile and the checks’ limits.</p></section>
-<section id="source"><h2>Source and fixtures</h2><p>Paths are relative to the spec4 root. Each file is supplied in full in the ZIP and below. These artifacts belong to the independent verifier during step 5.</p><section class="widget"><header><span>modules/microservices/localhost/sapi4agent/sapi4agent.test.lean (new file) · Lean 4 · part 1/3</span><button data-copy="file0-0" type="button">Copy</button></header><pre><code id="file0-0" class="lean"><span class="keyword">import</span> «sapi4agent.contract»
-<span class="keyword">import</span> TestEnv
-<span class="keyword">import</span> «sapi4agent.codex»
+</style><main><div class="meta">v0.2.0 / Step 3 executable tests</div><h1>Test the second request</h1>
+<p>The service runs its own HTTP handler, scheduler, memory and executable brain checks. For the first pass, the fixture adapter launches the Lean 4 mock worker in each isolated agent folder. It simulates new and resumed worker sessions and records their packets and replies.</p>
+<nav><a href="#cases">Scenarios</a><a href="#source">Source and fixtures</a><a href="../README.md">Run the suite</a></nav>
+<section id="cases"><h2>What the suite checks</h2>
+<table><tr><th>Scenario</th><th>Observable result</th></tr>
+<tr><td>Teach, restart and correct</td><td>The next listing uses the taught address and skill. A one-form exception expires; a durable correction and a revised procedure survive restart.</td></tr>
+<tr><td>Reopen an app</td><td>Updating an app preserves its open path and changes its HTML.</td></tr>
+<tr><td>Invalid input</td><td>Malformed requests receive errors without creating calls.</td></tr>
+<tr><td>Stop and resume</td><td>A stopped call accepts a pending instruction and completes after resume.</td></tr>
+<tr><td>Keyed retry</td><td>Concurrent retries reuse a call. Conflicting requests are rejected.</td></tr>
+<tr><td>Loopback dispatch</td><td>Idle input is ignored. Fast and slow calls await results.</td></tr></table>
+<p>The focused checks compare session IDs across resumes, apply the Git diff seen by the judge, reject stale approval, and retrieve the saved episode and expectation after restart.</p>
+<p>Use the simulated suite by default. Run the same six scenarios with the real adapter only when explicitly requested and after the simulated checks pass. The <a href="../README.md">test instructions</a> describe the commands and the witness file used to check each worker turn.</p></section>
+<section id="source"><h2>Source and fixtures</h2><section class="widget"><header><a href="../modules/microservices/localhost/sapi4agent/sapi4agent.test.lean">sapi4agent.test.lean</a><button type="button" data-copy="source0">Copy</button></header><pre><code id="source0">import &#171;sapi4agent.contract&#187;
+import TestEnv
+import &#171;sapi4agent.llmharness&#187;
 
-<span class="keyword">namespace</span> SapiTests
+namespace SapiTests
 open Lean sapi4agent
 
-<span class="comment">/-
+/-
 &lt;?why&gt;verify the next task recalls a taught procedure and accepts corrections
 &lt;?what&gt;fixture driven tests of the localhost http interface
 &lt;?how&gt;run each case with an isolated folder and restart the service in that folder
--/</span>
+-/
 
-<span class="comment">/- Pure code -/</span>
+/- Pure code -/
 
-<span class="keyword">structure</span> Step <span class="keyword">where</span>
-  action : <span class="keyword">String</span>
-  method : <span class="keyword">String</span> := <span class="literal">&quot;GET&quot;</span>
-  path : <span class="keyword">String</span> := <span class="literal">&quot;&quot;</span>
-  key : <span class="keyword">String</span> := <span class="literal">&quot;&quot;</span>
-  body : <span class="keyword">String</span> := <span class="literal">&quot;&quot;</span>
-  statuses : <span class="keyword">List</span> <span class="keyword">Nat</span> := []
-  id : <span class="keyword">String</span> := <span class="literal">&quot;&quot;</span>
-  states : <span class="keyword">List</span> <span class="keyword">String</span> := []
-  has : <span class="keyword">List</span> <span class="keyword">String</span> := []
-  lacks : <span class="keyword">List</span> <span class="keyword">String</span> := []
-  logHas : <span class="keyword">List</span> <span class="keyword">String</span> := []
-  logLacks : <span class="keyword">List</span> <span class="keyword">String</span> := []
-  disp : <span class="keyword">List</span> <span class="keyword">String</span> := []
-  liveRoles : <span class="keyword">List</span> <span class="keyword">String</span> := []
-  freshWorker : <span class="keyword">Bool</span> := false
-  packetHas : <span class="keyword">List</span> <span class="keyword">String</span> := []
-  matchDraft : <span class="keyword">Bool</span> := false
-  skillRevision : <span class="keyword">String</span> := <span class="literal">&quot;&quot;</span>
-  error : <span class="keyword">Bool</span> := false
-  <span class="keyword">deriving</span> FromJson, ToJson, Inhabited
+structure Step where
+  action : String
+  method : String := &quot;GET&quot;
+  path : String := &quot;&quot;
+  key : String := &quot;&quot;
+  body : String := &quot;&quot;
+  statuses : List Nat := []
+  id : String := &quot;&quot;
+  states : List String := []
+  has : List String := []
+  lacks : List String := []
+  logHas : List String := []
+  logLacks : List String := []
+  disp : List String := []
+  workerRoles : List String := []
+  freshWorker : Bool := false
+  packetHas : List String := []
+  matchDraft : Bool := false
+  skillRevision : String := &quot;&quot;
+  error : Bool := false
+  deriving FromJson, ToJson, Inhabited
 
-<span class="keyword">instance</span> (priority := high) : FromJson Step <span class="keyword">where</span>
-  fromJson? raw := <span class="keyword">do</span>
-    <span class="keyword">let</span> mut full := toJson (default : Step)
-    <span class="keyword">for</span> (key, value) <span class="keyword">in</span> (← raw.getObj?).toList <span class="keyword">do</span>
-      <span class="keyword">unless</span> (full.getObjVal? key).isOk <span class="keyword">do</span> throw s!<span class="literal">&quot;unknown step field {key}&quot;</span>
+instance (priority := high) : FromJson Step where
+  fromJson? raw := do
+    let mut full := toJson (default : Step)
+    for (key, value) in (← raw.getObj?).toList do
+      unless (full.getObjVal? key).isOk do throw s!&quot;unknown step field {key}&quot;
       full := full.setObjVal! key value
     instFromJsonStep.fromJson? full
 
-<span class="keyword">abbrev</span> Case := TestEnv.LoadedCase <span class="keyword">String</span> Step
+abbrev Case := TestEnv.LoadedCase String Step
 
-<span class="keyword">def</span> cases : <span class="keyword">List</span> (TestEnv.CaseSpec <span class="keyword">String</span>) := [
-  <span class="comment">/-&lt;user&gt;a new worker uses taught listing rules after restart and separates temporary and durable corrections-/</span>
-  ⟨<span class="literal">&quot;learn-restart-correct&quot;</span>, .user, [<span class="literal">&quot;WorkerContext&quot;</span>, <span class="literal">&quot;PreferenceReceipt&quot;</span>]⟩,
-  <span class="comment">/-&lt;user&gt;a review app opens at the same path after a later update-/</span>
-  ⟨<span class="literal">&quot;app-reopen&quot;</span>, .user, [<span class="literal">&quot;SameSapp&quot;</span>]⟩,
-  <span class="comment">/-&lt;falls&gt;rejected text never creates the requested call-/</span>
-  ⟨<span class="literal">&quot;bad-input&quot;</span>, .falls, [<span class="literal">&quot;RequestFailure&quot;</span>, <span class="literal">&quot;ReadStatus&quot;</span>]⟩,
-  <span class="comment">/-&lt;falls&gt;busy work queues and a stopped call accepts corrections before resuming-/</span>
-  ⟨<span class="literal">&quot;stop-follow-resume&quot;</span>, .falls, [<span class="literal">&quot;StopOutcome&quot;</span>, <span class="literal">&quot;FollowUpReceipt&quot;</span>, <span class="literal">&quot;ResumeOutcome&quot;</span>, <span class="literal">&quot;BusyWorker&quot;</span>]⟩,
-  <span class="comment">/-&lt;edge&gt;simultaneous submissions share a key and reject conflicting reuse-/</span>
-  ⟨<span class="literal">&quot;key-retry&quot;</span>, .edge, [<span class="literal">&quot;RetryCreation&quot;</span>, <span class="literal">&quot;AcceptedDispatch&quot;</span>]⟩,
-  <span class="comment">/-&lt;edge&gt;loopback binding ignored input and awaited replies are externally visible-/</span>
-  ⟨<span class="literal">&quot;local-and-ignored&quot;</span>, .edge, [<span class="literal">&quot;LocalListener&quot;</span>, <span class="literal">&quot;IgnoredImpulse&quot;</span>]⟩]
+def cases : List (TestEnv.CaseSpec String) := [
+  /-&lt;user&gt;a new worker uses taught listing rules after restart and separates temporary and durable corrections-/
+  ⟨&quot;learn-restart-correct&quot;, .user, [&quot;WorkerContext&quot;, &quot;PreferenceReceipt&quot;]⟩,
+  /-&lt;user&gt;a review app opens at the same path after a later update-/
+  ⟨&quot;app-reopen&quot;, .user, [&quot;SameSapp&quot;]⟩,
+  /-&lt;falls&gt;rejected text never creates the requested call-/
+  ⟨&quot;bad-input&quot;, .falls, [&quot;RequestFailure&quot;, &quot;ReadStatus&quot;]⟩,
+  /-&lt;falls&gt;busy work queues and a stopped call accepts corrections before resuming-/
+  ⟨&quot;stop-follow-resume&quot;, .falls, [&quot;StopOutcome&quot;, &quot;FollowUpReceipt&quot;, &quot;ResumeOutcome&quot;, &quot;BusyWorker&quot;]⟩,
+  /-&lt;edge&gt;simultaneous submissions share a key and reject conflicting reuse-/
+  ⟨&quot;key-retry&quot;, .edge, [&quot;RetryCreation&quot;, &quot;AcceptedDispatch&quot;]⟩,
+  /-&lt;edge&gt;loopback binding ignored input and awaited replies are externally visible-/
+  ⟨&quot;local-and-ignored&quot;, .edge, [&quot;LocalListener&quot;, &quot;IgnoredImpulse&quot;]⟩]
 
-<span class="keyword">structure</span> Reply <span class="keyword">where</span>
-  code : <span class="keyword">Nat</span>
-  location : <span class="keyword">Option</span> <span class="keyword">String</span>
-  body : <span class="keyword">String</span>
+structure Reply where
+  code : Nat
+  location : Option String
+  body : String
 
-<span class="keyword">def</span> requireThat (b : <span class="keyword">Bool</span>) (message : <span class="keyword">String</span>) : Except <span class="keyword">String</span> Unit :=
-  <span class="keyword">if</span> b <span class="keyword">then</span> pure () <span class="keyword">else</span> throw message
+def requireThat (b : Bool) (message : String) : Except String Unit :=
+  if b then pure () else throw message
 
-<span class="keyword">def</span> checkWords (text : <span class="keyword">String</span>) (wanted forbidden : <span class="keyword">List</span> <span class="keyword">String</span>) : Except <span class="keyword">String</span> Unit := <span class="keyword">do</span>
-  <span class="keyword">for</span> word <span class="keyword">in</span> wanted <span class="keyword">do</span>
-    requireThat (text.toLower.contains word.toLower) s!<span class="literal">&quot;missing {word} in {text}&quot;</span>
-  <span class="keyword">for</span> word <span class="keyword">in</span> forbidden <span class="keyword">do</span>
-    requireThat (!text.toLower.contains word.toLower) s!<span class="literal">&quot;unexpected {word} in {text}&quot;</span>
+def checkWords (text : String) (wanted forbidden : List String) : Except String Unit := do
+  for word in wanted do
+    requireThat (text.toLower.contains word.toLower) s!&quot;missing {word} in {text}&quot;
+  for word in forbidden do
+    requireThat (!text.toLower.contains word.toLower) s!&quot;unexpected {word} in {text}&quot;
 
-<span class="keyword">def</span> verifyReply (step : Step) (reply : Reply) : Except <span class="keyword">String</span> Unit := <span class="keyword">do</span>
-  requireThat (step.statuses.contains reply.code) s!<span class="literal">&quot;HTTP {reply.code}, expected {step.statuses}: {reply.body}&quot;</span>
-  <span class="keyword">if</span> reply.code == 204 <span class="keyword">then</span>
-    requireThat reply.body.isEmpty <span class="literal">&quot;204 had a body&quot;</span>
-    <span class="keyword">return</span>
-  <span class="keyword">let</span> json ← Json.parse reply.body
-  <span class="keyword">if</span> step.error <span class="keyword">then</span>
-    <span class="keyword">let</span> reason ← json.getObjValAs? <span class="keyword">String</span> <span class="literal">&quot;error&quot;</span>
-    requireThat (!reason.isEmpty) <span class="literal">&quot;empty error&quot;</span>
-    <span class="keyword">return</span>
-  <span class="keyword">let</span> id ← json.getObjValAs? <span class="keyword">String</span> <span class="literal">&quot;call_id&quot;</span>
-  requireThat (!id.isEmpty &amp;&amp; (step.id.isEmpty || id == step.id)) s!<span class="literal">&quot;wrong call_id {id}&quot;</span>
-  <span class="keyword">if</span> !step.disp.isEmpty <span class="keyword">then</span>
-    <span class="keyword">let</span> d ← json.getObjValAs? <span class="keyword">String</span> <span class="literal">&quot;disposition&quot;</span>
-    requireThat (step.disp.contains d) s!<span class="literal">&quot;unexpected disposition {d}&quot;</span>
-    <span class="keyword">if</span> d == <span class="literal">&quot;answered&quot;</span> <span class="keyword">then</span>
-      <span class="keyword">let</span> answer ← json.getObjValAs? <span class="keyword">String</span> <span class="literal">&quot;reply&quot;</span>
-      requireThat (!answer.trimAscii.isEmpty) <span class="literal">&quot;empty follow-up answer&quot;</span>
-    <span class="keyword">return</span>
-  <span class="keyword">let</span> state ← json.getObjValAs? <span class="keyword">String</span> <span class="literal">&quot;state&quot;</span>
-  requireThat ([<span class="literal">&quot;queued&quot;</span>,<span class="literal">&quot;running&quot;</span>,<span class="literal">&quot;stopping&quot;</span>,<span class="literal">&quot;stopped&quot;</span>,<span class="literal">&quot;succeeded&quot;</span>,<span class="literal">&quot;failed&quot;</span>].contains state) s!<span class="literal">&quot;unknown state {state}&quot;</span>
-  requireThat (step.states.isEmpty || step.states.contains state) s!<span class="literal">&quot;unexpected state {state}&quot;</span>
-  <span class="keyword">if</span> reply.code == 202 &amp;&amp; (step.path == <span class="literal">&quot;/v1/calls&quot;</span> || step.path.endsWith <span class="literal">&quot;/resume&quot;</span>) <span class="keyword">then</span>
-    requireThat (reply.location == some (<span class="literal">&quot;/v1/calls/&quot;</span> ++ id)) <span class="literal">&quot;missing or wrong Location&quot;</span>
-  <span class="keyword">if</span> reply.code == 200 &amp;&amp; step.path == <span class="literal">&quot;/v1/calls&quot;</span> <span class="keyword">then</span>
-    requireThat ([<span class="literal">&quot;succeeded&quot;</span>,<span class="literal">&quot;failed&quot;</span>,<span class="literal">&quot;stopped&quot;</span>].contains state) <span class="literal">&quot;awaited call still active&quot;</span>
-  <span class="keyword">let</span> log ← json.getObjValAs? (<span class="keyword">List</span> <span class="keyword">String</span>) <span class="literal">&quot;log&quot;</span>
-  <span class="keyword">let</span> result ← json.getObjValAs? (<span class="keyword">Option</span> <span class="keyword">String</span>) <span class="literal">&quot;result&quot;</span>
-  checkWords (<span class="keyword">String</span>.intercalate <span class="literal">&quot;\n&quot;</span> log) step.logHas step.logLacks
-  checkWords (result.getD <span class="literal">&quot;&quot;</span>) step.has step.lacks
+def verifyReply (step : Step) (reply : Reply) : Except String Unit := do
+  requireThat (step.statuses.contains reply.code) s!&quot;HTTP {reply.code}, expected {step.statuses}: {reply.body}&quot;
+  if reply.code == 204 then
+    requireThat reply.body.isEmpty &quot;204 had a body&quot;
+    return
+  let json ← Json.parse reply.body
+  if step.error then
+    let reason ← json.getObjValAs? String &quot;error&quot;
+    requireThat (!reason.isEmpty) &quot;empty error&quot;
+    return
+  let id ← json.getObjValAs? String &quot;call_id&quot;
+  requireThat (!id.isEmpty &amp;&amp; (step.id.isEmpty || id == step.id)) s!&quot;wrong call_id {id}&quot;
+  if !step.disp.isEmpty then
+    let d ← json.getObjValAs? String &quot;disposition&quot;
+    requireThat (step.disp.contains d) s!&quot;unexpected disposition {d}&quot;
+    if d == &quot;answered&quot; then
+      let answer ← json.getObjValAs? String &quot;reply&quot;
+      requireThat (!answer.trimAscii.isEmpty) &quot;empty follow-up answer&quot;
+    return
+  let state ← json.getObjValAs? String &quot;state&quot;
+  requireThat ([&quot;queued&quot;,&quot;running&quot;,&quot;stopping&quot;,&quot;stopped&quot;,&quot;succeeded&quot;,&quot;failed&quot;].contains state) s!&quot;unknown state {state}&quot;
+  requireThat (step.states.isEmpty || step.states.contains state) s!&quot;unexpected state {state}&quot;
+  if reply.code == 202 &amp;&amp; (step.path == &quot;/v1/calls&quot; || step.path.endsWith &quot;/resume&quot;) then
+    requireThat (reply.location == some (&quot;/v1/calls/&quot; ++ id)) &quot;missing or wrong Location&quot;
+  if reply.code == 200 &amp;&amp; step.path == &quot;/v1/calls&quot; then
+    requireThat ([&quot;succeeded&quot;,&quot;failed&quot;,&quot;stopped&quot;].contains state) &quot;awaited call still active&quot;
+  let log ← json.getObjValAs? (List String) &quot;log&quot;
+  let result ← json.getObjValAs? (Option String) &quot;result&quot;
+  checkWords (String.intercalate &quot;\n&quot; log) step.logHas step.logLacks
+  checkWords (result.getD &quot;&quot;) step.has step.lacks
 
-<span class="keyword">def</span> validateStep (s : Step) : Except <span class="keyword">String</span> Unit := <span class="keyword">do</span>
-  <span class="keyword">match</span> s.action with
-  | <span class="literal">&quot;request&quot;</span> | <span class="literal">&quot;wait&quot;</span> | <span class="literal">&quot;race&quot;</span> =&gt;
-    requireThat (s.path == <span class="literal">&quot;/v1/calls&quot;</span> || s.path.startsWith <span class="literal">&quot;/v1/calls/&quot;</span>) <span class="literal">&quot;bad fixture path&quot;</span>
-    requireThat ([<span class="literal">&quot;GET&quot;</span>,<span class="literal">&quot;POST&quot;</span>].contains s.method) <span class="literal">&quot;bad fixture method&quot;</span>
-    <span class="keyword">if</span> s.action == <span class="literal">&quot;wait&quot;</span> <span class="keyword">then</span>
-      requireThat (!s.states.isEmpty) <span class="literal">&quot;missing poll target&quot;</span>
-    <span class="keyword">else</span> requireThat (!s.statuses.isEmpty) <span class="literal">&quot;missing expected status&quot;</span>
-    <span class="keyword">if</span> s.action == <span class="literal">&quot;race&quot;</span> <span class="keyword">then</span> requireThat (!s.key.isEmpty) <span class="literal">&quot;race needs a key&quot;</span>
-  | <span class="literal">&quot;restart&quot;</span> | <span class="literal">&quot;localOnly&quot;</span> | <span class="literal">&quot;openApp&quot;</span> | <span class="literal">&quot;rememberHistory&quot;</span> | <span class="literal">&quot;checkHistory&quot;</span> =&gt; pure ()
-  | _ =&gt; throw s!<span class="literal">&quot;unknown action {s.action}&quot;</span>
+def validateStep (s : Step) : Except String Unit := do
+  match s.action with
+  | &quot;request&quot; | &quot;wait&quot; | &quot;race&quot; =&gt;
+    requireThat (s.path == &quot;/v1/calls&quot; || s.path.startsWith &quot;/v1/calls/&quot;) &quot;bad fixture path&quot;
+    requireThat ([&quot;GET&quot;,&quot;POST&quot;].contains s.method) &quot;bad fixture method&quot;
+    if s.action == &quot;wait&quot; then
+      requireThat (!s.states.isEmpty) &quot;missing poll target&quot;
+    else requireThat (!s.statuses.isEmpty) &quot;missing expected status&quot;
+    if s.action == &quot;race&quot; then requireThat (!s.key.isEmpty) &quot;race needs a key&quot;
+  | &quot;restart&quot; | &quot;localOnly&quot; | &quot;openApp&quot; | &quot;rememberHistory&quot; | &quot;checkHistory&quot; =&gt; pure ()
+  | _ =&gt; throw s!&quot;unknown action {s.action}&quot;
 
-<span class="comment">/- IO -/</span>
+/- IO -/
 
-<span class="keyword">def</span> fixtures : <span class="keyword">IO</span> (<span class="keyword">List</span> Case) := <span class="keyword">do</span>
-  <span class="keyword">let</span> mut loaded : <span class="keyword">List</span> Case := []
-  <span class="keyword">for</span> kind <span class="keyword">in</span> [<span class="literal">&quot;user&quot;</span>,<span class="literal">&quot;falls&quot;</span>,<span class="literal">&quot;edge&quot;</span>] <span class="keyword">do</span>
-    <span class="keyword">let</span> path := s!<span class="literal">&quot;modules/microservices/localhost/sapi4agent/fixtures/sapi4agent/{kind}.toml&quot;</span>
-    <span class="keyword">let</span> (entries, _) ← TestEnv.loadCases (requirement := <span class="keyword">String</span>) (step := Step) path
+def fixtures : IO (List Case) := do
+  let mut loaded : List Case := []
+  for kind in [&quot;user&quot;,&quot;falls&quot;,&quot;edge&quot;] do
+    let path := s!&quot;modules/microservices/localhost/sapi4agent/fixtures/sapi4agent/{kind}.toml&quot;
+    let (entries, _) ← TestEnv.loadCases (requirement := String) (step := Step) path
     loaded := loaded ++ entries
-  <span class="keyword">for</span> c <span class="keyword">in</span> loaded <span class="keyword">do</span>
-    <span class="keyword">IO</span>.ofExcept (TestEnv.checkCase cases c)
-    <span class="keyword">if</span> c.fixture.steps.isEmpty <span class="keyword">then</span> throw (<span class="keyword">IO</span>.userError s!<span class="literal">&quot;empty case {c.caseId}&quot;</span>)
-    <span class="keyword">for</span> s <span class="keyword">in</span> c.fixture.steps <span class="keyword">do</span> <span class="keyword">IO</span>.ofExcept (validateStep s)
-  cases.mapM fun named =&gt; <span class="keyword">do</span>
-    <span class="keyword">let</span> [c] := loaded.filter (fun item =&gt; item.caseId == named.caseId)
-      | throw (<span class="keyword">IO</span>.userError s!<span class="literal">&quot;missing or duplicate case {named.caseId}&quot;</span>)
+  for c in loaded do
+    IO.ofExcept (TestEnv.checkCase cases c)
+    if c.fixture.steps.isEmpty then throw (IO.userError s!&quot;empty case {c.caseId}&quot;)
+    for s in c.fixture.steps do IO.ofExcept (validateStep s)
+  cases.mapM fun named =&gt; do
+    let [c] := loaded.filter (fun item =&gt; item.caseId == named.caseId)
+      | throw (IO.userError s!&quot;missing or duplicate case {named.caseId}&quot;)
     pure c
 
-</code></pre></section><section class="widget"><header><span>modules/microservices/localhost/sapi4agent/sapi4agent.test.lean (new file) · Lean 4 · part 2/3</span><button data-copy="file0-1" type="button">Copy</button></header><pre><code id="file0-1" class="lean"><span class="keyword">def</span> send (port : UInt16) (s : Step) : <span class="keyword">IO</span> Reply := TestEnv.withTimeout 600000 <span class="keyword">do</span>
-  <span class="keyword">let</span> conn ← TestEnv.Conn.open (TestEnv.loopbackAt port)
-  <span class="keyword">try</span>
-    <span class="keyword">let</span> mut headers := [(<span class="literal">&quot;Connection&quot;</span>, <span class="literal">&quot;close&quot;</span>)]
-    <span class="keyword">if</span> s.method == <span class="literal">&quot;POST&quot;</span> <span class="keyword">then</span>
-      headers := headers ++ [(<span class="literal">&quot;Content-Type&quot;</span>,<span class="literal">&quot;application/json&quot;</span>), (<span class="literal">&quot;Content-Length&quot;</span>, toString s.body.utf8ByteSize)]
-    <span class="keyword">if</span> !s.key.isEmpty <span class="keyword">then</span> headers := headers ++ [(<span class="literal">&quot;Idempotency-Key&quot;</span>,s.key)]
-    conn.send (TestEnv.requestHead port s.method s.path <span class="literal">&quot;127.0.0.1&quot;</span> headers ++ s.body.toUTF8)
-    <span class="keyword">let</span> some head ← conn.readHead | throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;connection closed without status&quot;</span>)
-    <span class="keyword">let</span> bytes ← <span class="keyword">IO</span>.mkRef ByteArray.empty
-    <span class="keyword">unless</span> ← conn.readBody head (fun b =&gt; bytes.modify (· ++ b)) true <span class="keyword">do</span>
-      throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;truncated HTTP body&quot;</span>)
-    <span class="keyword">let</span> some body := <span class="keyword">String</span>.fromUTF8? (← bytes.get) | throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;invalid UTF-8 response&quot;</span>)
-    <span class="keyword">return</span> ⟨TestEnv.statusOf head, head.header? <span class="literal">&quot;location&quot;</span>, body⟩
-  <span class="keyword">finally</span> conn.close
+def send (port : UInt16) (s : Step) : IO Reply := TestEnv.withTimeout 600000 do
+  let conn ← TestEnv.Conn.open (TestEnv.loopbackAt port)
+  try
+    let mut headers := [(&quot;Connection&quot;, &quot;close&quot;)]
+    if s.method == &quot;POST&quot; then
+      headers := headers ++ [(&quot;Content-Type&quot;,&quot;application/json&quot;), (&quot;Content-Length&quot;, toString s.body.utf8ByteSize)]
+    if !s.key.isEmpty then headers := headers ++ [(&quot;Idempotency-Key&quot;,s.key)]
+    conn.send (TestEnv.requestHead port s.method s.path &quot;127.0.0.1&quot; headers ++ s.body.toUTF8)
+    let some head ← conn.readHead | throw (IO.userError &quot;connection closed without status&quot;)
+    let bytes ← IO.mkRef ByteArray.empty
+    unless ← conn.readBody head (fun b =&gt; bytes.modify (&#183; ++ b)) true do
+      throw (IO.userError &quot;truncated HTTP body&quot;)
+    let some body := String.fromUTF8? (← bytes.get) | throw (IO.userError &quot;invalid UTF-8 response&quot;)
+    return ⟨TestEnv.statusOf head, head.header? &quot;location&quot;, body⟩
+  finally conn.close
 
-<span class="keyword">abbrev</span> Child := <span class="keyword">IO</span>.Process.Child {stdin := .null, stdout := .null, stderr := .inherit}
+abbrev Child := IO.Process.Child {stdin := .null, stdout := .null, stderr := .inherit}
 
-<span class="keyword">structure</span> Service <span class="keyword">where</span>
-  executable : <span class="keyword">String</span>
-  args : Array <span class="keyword">String</span>
+structure Service where
+  executable : String
+  args : Array String
   folder : System.FilePath
   port : UInt16
-  child : <span class="keyword">IO</span>.Ref (<span class="keyword">Option</span> Child)
-  generation : <span class="keyword">IO</span>.Ref <span class="keyword">Nat</span>
-  caseId : <span class="keyword">String</span>
-  skillRev : <span class="keyword">IO</span>.Ref <span class="keyword">Nat</span>
-  oldHistory : <span class="keyword">IO</span>.Ref <span class="keyword">String</span>
+  child : IO.Ref (Option Child)
+  generation : IO.Ref Nat
+  caseId : String
+  skillRev : IO.Ref Nat
+  oldHistory : IO.Ref String
 
-<span class="keyword">def</span> halt (s : Service) : <span class="keyword">IO</span> Unit := <span class="keyword">do</span>
-  <span class="keyword">if</span> <span class="keyword">let</span> some p ← s.child.get <span class="keyword">then</span>
-    <span class="keyword">if</span> (← p.tryWait).isNone <span class="keyword">then</span> p.kill
+def halt (s : Service) : IO Unit := do
+  if let some p ← s.child.get then
+    if (← p.tryWait).isNone then p.kill
     discard p.wait
     s.child.set none
-    <span class="keyword">unless</span> ← TestEnv.waitFor 5000 (not &lt;$&gt; TestEnv.canConnect (TestEnv.loopbackAt s.port)) <span class="keyword">do</span>
-      throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;server port remained bound after shutdown&quot;</span>)
+    unless ← TestEnv.waitFor 5000 (not &lt;$&gt; TestEnv.canConnect (TestEnv.loopbackAt s.port)) do
+      throw (IO.userError &quot;server port remained bound after shutdown&quot;)
 
-<span class="keyword">def</span> start (s : Service) : <span class="keyword">IO</span> Unit := <span class="keyword">do</span>
-  <span class="keyword">if</span> ← TestEnv.canConnect (TestEnv.loopbackAt s.port) <span class="keyword">then</span> throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;port is occupied&quot;</span>)
-  <span class="keyword">let</span> n ← s.generation.modifyGet (fun n =&gt; (n+1,n+1))
-  <span class="keyword">let</span> p : Child ← <span class="keyword">IO</span>.Process.spawn {
+def start (s : Service) : IO Unit := do
+  if ← TestEnv.canConnect (TestEnv.loopbackAt s.port) then throw (IO.userError &quot;port is occupied&quot;)
+  let n ← s.generation.modifyGet (fun n =&gt; (n+1,n+1))
+  let p : Child ← IO.Process.spawn {
     cmd := s.executable, args := s.args, cwd := some s.folder,
     stdin := .null, stdout := .null, stderr := .inherit,
-    env := <span class="keyword">#[(&quot;SAPI_TEST_PORT&quot;,some (toString s.port)),(&quot;SAPI_TEST_CASE&quot;,some s.caseId),</span>
-             (<span class="literal">&quot;SAPI_TEST_GENERATION&quot;</span>,some (toString n))]}
+    env := #[(&quot;SAPI_TEST_PORT&quot;,some (toString s.port)),(&quot;SAPI_TEST_CASE&quot;,some s.caseId),
+             (&quot;SAPI_TEST_GENERATION&quot;,some (toString n))]}
   s.child.set (some p)
-  <span class="keyword">let</span> ready ← TestEnv.waitFor 20000 <span class="keyword">do</span>
-    <span class="keyword">if</span> <span class="keyword">let</span> some status ← p.tryWait <span class="keyword">then</span> throw (<span class="keyword">IO</span>.userError s!<span class="literal">&quot;service exited with {status}&quot;</span>)
+  let ready ← TestEnv.waitFor 20000 do
+    if let some status ← p.tryWait then throw (IO.userError s!&quot;service exited with {status}&quot;)
     TestEnv.canConnect (TestEnv.loopbackAt s.port)
-  <span class="keyword">unless</span> ready <span class="keyword">do</span> throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;server did not listen on the test port&quot;</span>)
+  unless ready do throw (IO.userError &quot;server did not listen on the test port&quot;)
 
-<span class="keyword">def</span> awaitState (s : Service) (step : Step) : <span class="keyword">IO</span> Unit := TestEnv.withTimeout 600000 <span class="keyword">do</span>
+def awaitState (s : Service) (step : Step) : IO Unit := TestEnv.withTimeout 600000 do
   repeat
-    <span class="keyword">let</span> reply ← send s.port step
-    <span class="keyword">let</span> read := {step with statuses := [200], states := [], has := [], lacks := [], logHas := [], logLacks := []}
-    <span class="keyword">IO</span>.ofExcept (verifyReply read reply)
-    <span class="keyword">let</span> j ← <span class="keyword">IO</span>.ofExcept (Json.parse reply.body)
-    <span class="keyword">let</span> state ← <span class="keyword">IO</span>.ofExcept (j.getObjValAs? <span class="keyword">String</span> <span class="literal">&quot;state&quot;</span>)
-    <span class="keyword">if</span> step.states.contains state <span class="keyword">then</span>
-      <span class="keyword">IO</span>.ofExcept (verifyReply {step with statuses := [200]} reply)
-      <span class="keyword">let</span> generation ← s.generation.get
-      <span class="keyword">for</span> role <span class="keyword">in</span> step.liveRoles <span class="keyword">do</span>
-        <span class="keyword">let</span> link := s.folder / <span class="literal">&quot;.sapi-live&quot;</span> / toString generation / step.id / (role ++ <span class="literal">&quot;.thread&quot;</span>)
-        <span class="keyword">let</span> thread := (← <span class="keyword">IO</span>.FS.readFile link).trimAscii.toString
-        <span class="keyword">let</span> proof ← LiveCodex.proveTurn s.folder generation step.id role thread step.freshWorker
-        <span class="keyword">IO</span>.ofExcept (checkWords proof.packet step.packetHas [])
-        <span class="keyword">if</span> step.matchDraft <span class="keyword">then</span>
-          <span class="keyword">let</span> actual ← <span class="keyword">IO</span>.ofExcept (j.getObjValAs? <span class="keyword">String</span> <span class="literal">&quot;result&quot;</span>)
-          <span class="keyword">unless</span> !actual.trimAscii.isEmpty &amp;&amp; proof.answer.contains actual.trimAscii.toString <span class="keyword">do</span>
-            throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;HTTP draft differs from the real worker output&quot;</span>)
-          <span class="keyword">IO</span>.ofExcept (checkWords proof.answer step.has step.lacks)
-      <span class="keyword">if</span> !step.skillRevision.isEmpty <span class="keyword">then</span>
-        <span class="keyword">let</span> lines ← <span class="keyword">IO</span>.ofExcept (j.getObjValAs? (<span class="keyword">List</span> <span class="keyword">String</span>) <span class="literal">&quot;log&quot;</span>)
-        <span class="keyword">let</span> mentions := ((<span class="keyword">String</span>.intercalate <span class="literal">&quot;\n&quot;</span> lines).splitOn <span class="literal">&quot;fill-listing-form@&quot;</span>).drop 1
-        <span class="keyword">let</span> versions := (mentions.filterMap fun t =&gt;
-          (<span class="keyword">String</span>.ofList (t.toList.takeWhile Char.isDigit)).toNat?).eraseDups
-        <span class="keyword">let</span> [version] := versions | throw (<span class="keyword">IO</span>.userError s!<span class="literal">&quot;expected one used skill revision, found {versions}&quot;</span>)
-        <span class="keyword">if</span> version == 0 <span class="keyword">then</span> throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;invalid skill revision&quot;</span>)
-        <span class="keyword">if</span> step.skillRevision == <span class="literal">&quot;newer&quot;</span> &amp;&amp; version ≤ (← s.skillRev.get) <span class="keyword">then</span>
-          throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;fresh form still used the old skill revision&quot;</span>)
+    let reply ← send s.port step
+    let read := {step with statuses := [200], states := [], has := [], lacks := [], logHas := [], logLacks := []}
+    IO.ofExcept (verifyReply read reply)
+    let j ← IO.ofExcept (Json.parse reply.body)
+    let state ← IO.ofExcept (j.getObjValAs? String &quot;state&quot;)
+    if step.states.contains state then
+      IO.ofExcept (verifyReply {step with statuses := [200]} reply)
+      let generation ← s.generation.get
+      for role in step.workerRoles do
+        let proof ← LlmHarness.proveTurn s.folder generation step.id role step.freshWorker
+        IO.ofExcept (checkWords proof.packet step.packetHas [])
+        if step.matchDraft then
+          let actual ← IO.ofExcept (j.getObjValAs? String &quot;result&quot;)
+          unless !actual.trimAscii.isEmpty &amp;&amp; proof.answer.contains actual.trimAscii.toString do
+            throw (IO.userError &quot;HTTP draft differs from the recorded worker reply&quot;)
+          IO.ofExcept (checkWords proof.answer step.has step.lacks)
+      if !step.skillRevision.isEmpty then
+        let lines ← IO.ofExcept (j.getObjValAs? (List String) &quot;log&quot;)
+        let mentions := ((String.intercalate &quot;\n&quot; lines).splitOn &quot;fill-listing-form@&quot;).drop 1
+        let versions := (mentions.filterMap fun t =&gt;
+          (String.ofList (t.toList.takeWhile Char.isDigit)).toNat?).eraseDups
+        let [version] := versions | throw (IO.userError s!&quot;expected one used skill revision, found {versions}&quot;)
+        if version == 0 then throw (IO.userError &quot;invalid skill revision&quot;)
+        if step.skillRevision == &quot;newer&quot; &amp;&amp; version ≤ (← s.skillRev.get) then
+          throw (IO.userError &quot;fresh form still used the old skill revision&quot;)
         s.skillRev.set version
-      <span class="keyword">return</span>
-    <span class="keyword">if</span> [<span class="literal">&quot;failed&quot;</span>,<span class="literal">&quot;succeeded&quot;</span>,<span class="literal">&quot;stopped&quot;</span>].contains state <span class="keyword">then</span>
-      throw (<span class="keyword">IO</span>.userError s!<span class="literal">&quot;unexpected final response {reply.body}&quot;</span>)
+      return
+    if [&quot;failed&quot;,&quot;succeeded&quot;,&quot;stopped&quot;].contains state then
+      throw (IO.userError s!&quot;unexpected final response {reply.body}&quot;)
     TestEnv.checkCancellation
-    <span class="keyword">IO</span>.sleep 100
+    IO.sleep 100
 
-<span class="keyword">def</span> runStep (s : Service) (step : Step) : <span class="keyword">IO</span> Unit := <span class="keyword">do</span>
-  <span class="keyword">match</span> step.action with
-  | <span class="literal">&quot;request&quot;</span> =&gt; <span class="keyword">IO</span>.ofExcept (verifyReply step (← send s.port step))
-  | <span class="literal">&quot;wait&quot;</span> =&gt; awaitState s step
-  | <span class="literal">&quot;race&quot;</span> =&gt;
-    <span class="keyword">let</span> a ← <span class="keyword">IO</span>.asTask (prio := .dedicated) (send s.port step)
-    <span class="keyword">let</span> b ← <span class="keyword">IO</span>.asTask (prio := .dedicated) (send s.port step)
-    <span class="keyword">let</span> ra ← <span class="keyword">IO</span>.wait a
-    <span class="keyword">let</span> rb ← <span class="keyword">IO</span>.wait b
-    <span class="keyword">for</span> v <span class="keyword">in</span> [ra,rb] <span class="keyword">do</span> <span class="keyword">IO</span>.ofExcept (verifyReply step (← <span class="keyword">IO</span>.ofExcept v))
-  | <span class="literal">&quot;restart&quot;</span> =&gt; halt s; start s
-  | <span class="literal">&quot;rememberHistory&quot;</span> | <span class="literal">&quot;checkHistory&quot;</span> =&gt;
-    <span class="keyword">let</span> history ← <span class="keyword">IO</span>.FS.readFile (s.folder / <span class="literal">&quot;episodic.jsonl&quot;</span>)
-    <span class="keyword">let</span> lines := history.splitOn <span class="literal">&quot;\n&quot;</span> |&gt;.filter (fun line =&gt; !line.trimAscii.isEmpty)
-    <span class="keyword">if</span> lines.isEmpty <span class="keyword">then</span> throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;empty episode history&quot;</span>)
-    <span class="keyword">for</span> line <span class="keyword">in</span> lines <span class="keyword">do</span> discard &lt;| <span class="keyword">IO</span>.ofExcept (Json.parse line)
-    discard &lt;| <span class="keyword">IO</span>.ofExcept (Json.parse (← <span class="keyword">IO</span>.FS.readFile (s.folder / <span class="literal">&quot;ontology.json&quot;</span>)))
-    <span class="keyword">let</span> previous ← s.oldHistory.get
-    <span class="keyword">if</span> step.action == <span class="literal">&quot;checkHistory&quot;</span> &amp;&amp; (previous.isEmpty || !history.startsWith previous || history == previous) <span class="keyword">then</span>
-      throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;episode history was replaced or no learning event was appended&quot;</span>)
+def runStep (s : Service) (step : Step) : IO Unit := do
+  match step.action with
+  | &quot;request&quot; =&gt; IO.ofExcept (verifyReply step (← send s.port step))
+  | &quot;wait&quot; =&gt; awaitState s step
+  | &quot;race&quot; =&gt;
+    let a ← IO.asTask (prio := .dedicated) (send s.port step)
+    let b ← IO.asTask (prio := .dedicated) (send s.port step)
+    let ra ← IO.wait a
+    let rb ← IO.wait b
+    for v in [ra,rb] do IO.ofExcept (verifyReply step (← IO.ofExcept v))
+  | &quot;restart&quot; =&gt; halt s; start s
+  | &quot;rememberHistory&quot; | &quot;checkHistory&quot; =&gt;
+    let history ← IO.FS.readFile (s.folder / &quot;episodic.jsonl&quot;)
+    let lines := history.splitOn &quot;\n&quot; |&gt;.filter (fun line =&gt; !line.trimAscii.isEmpty)
+    if lines.isEmpty then throw (IO.userError &quot;empty episode history&quot;)
+    for line in lines do discard &lt;| IO.ofExcept (Json.parse line)
+    discard &lt;| IO.ofExcept (Json.parse (← IO.FS.readFile (s.folder / &quot;ontology.json&quot;)))
+    let previous ← s.oldHistory.get
+    if step.action == &quot;checkHistory&quot; &amp;&amp; (previous.isEmpty || !history.startsWith previous || history == previous) then
+      throw (IO.userError &quot;episode history was replaced or no learning event was appended&quot;)
     s.oldHistory.set history
-  | <span class="literal">&quot;openApp&quot;</span> =&gt;
-    <span class="keyword">let</span> content ← <span class="keyword">IO</span>.FS.readFile (s.folder / <span class="literal">&quot;sapps&quot;</span> / <span class="literal">&quot;form-review&quot;</span> / <span class="literal">&quot;index.html&quot;</span>)
-    <span class="keyword">IO</span>.ofExcept (checkWords content step.has [])
-  | <span class="literal">&quot;localOnly&quot;</span> =&gt;
-    <span class="keyword">let</span> some lan ← TestEnv.lanAddress? | throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;unavailable: non-loopback IPv4 for binding check&quot;</span>)
-    <span class="keyword">if</span> ← TestEnv.withTimeout 5000 (TestEnv.canConnect (.v4 ⟨lan,s.port⟩)) <span class="keyword">then</span>
-      throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;service reachable from a non-loopback interface&quot;</span>)
-  | _ =&gt; throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;unknown action&quot;</span>)
+  | &quot;openApp&quot; =&gt;
+    let content ← IO.FS.readFile (s.folder / &quot;sapps&quot; / &quot;form-review&quot; / &quot;index.html&quot;)
+    IO.ofExcept (checkWords content step.has [])
+  | &quot;localOnly&quot; =&gt;
+    let some lan ← TestEnv.lanAddress? | throw (IO.userError &quot;unavailable: non-loopback IPv4 for binding check&quot;)
+    if ← TestEnv.withTimeout 5000 (TestEnv.canConnect (.v4 ⟨lan,s.port⟩)) then
+      throw (IO.userError &quot;service reachable from a non-loopback interface&quot;)
+  | _ =&gt; throw (IO.userError &quot;unknown action&quot;)
 
-<span class="keyword">def</span> runSteps (s : Service) (c : Case) : <span class="keyword">IO</span> Unit := <span class="keyword">do</span>
-  <span class="keyword">for</span> (step, i) <span class="keyword">in</span> c.fixture.steps.zipIdx <span class="keyword">do</span>
-    <span class="keyword">try</span>
+def runSteps (s : Service) (c : Case) : IO Unit := do
+  for (step, i) in c.fixture.steps.zipIdx do
+    try
       runStep s step
-    <span class="keyword">catch</span> e =&gt;
-      throw (<span class="keyword">IO</span>.userError s!<span class="literal">&quot;step {i+1} {step.action} {step.path}: {e}&quot;</span>)
+    catch e =&gt;
+      throw (IO.userError s!&quot;step {i+1} {step.action} {step.path}: {e}&quot;)
 
-<span class="keyword">def</span> runCase (cmd : <span class="keyword">String</span>) (args : Array <span class="keyword">String</span>) (port : UInt16) (c : Case) : <span class="keyword">IO</span> Unit :=
-  <span class="keyword">IO</span>.FS.withTempDir fun folder =&gt; <span class="keyword">do</span>
-    <span class="keyword">let</span> profile ← <span class="keyword">IO</span>.FS.readFile LiveCodex.configPath
-    <span class="keyword">IO</span>.FS.writeFile (folder / <span class="literal">&quot;connect.toml&quot;</span>) profile
-    <span class="keyword">let</span> s : Service := ⟨cmd,args,folder,port,← <span class="keyword">IO</span>.mkRef none,← <span class="keyword">IO</span>.mkRef 0,c.caseId,← <span class="keyword">IO</span>.mkRef 0,← <span class="keyword">IO</span>.mkRef <span class="literal">&quot;&quot;</span>⟩
-    <span class="keyword">try</span>
+def runCase (cmd : String) (args : Array String) (port : UInt16) (c : Case) (external : Bool) : IO Unit :=
+  IO.FS.withTempDir fun folder =&gt; do
+    LlmHarness.seed folder external
+    let s : Service := ⟨cmd,args,folder,port,← IO.mkRef none,← IO.mkRef 0,c.caseId,← IO.mkRef 0,← IO.mkRef &quot;&quot;⟩
+    try
       start s
       runSteps s c
-    <span class="keyword">finally</span>
+    finally
       halt s
 
-<span class="keyword">def</span> config : Config := ⟨⟨<span class="literal">&quot;127.0.0.1&quot;</span>,rfl⟩,⟨8170,by decide⟩,⟨60,rfl⟩,⟨3,rfl⟩,
-  fun _ =&gt; ⟨<span class="literal">&quot;fixture&quot;</span>,<span class="literal">&quot;medium&quot;</span>,.readOnly,<span class="keyword">#[],#[]⟩⟩</span>
+def config : Config := ⟨⟨&quot;lean&quot;,#[&quot;--run&quot;,&quot;runner&quot;,&quot;--mock&quot;,&quot;{role}&quot;],#[&quot;--run&quot;,&quot;runner&quot;,&quot;--mock&quot;,&quot;{role}&quot;,&quot;{session}&quot;],
+  &quot;event&quot;,&quot;session&quot;,&quot;session&quot;,&quot;progress&quot;,&quot;message&quot;,&quot;reply&quot;,&quot;text&quot;,none⟩,⟨&quot;127.0.0.1&quot;,rfl⟩,⟨8170,by decide⟩,⟨60,rfl⟩,⟨3,rfl⟩,
+  fun _ =&gt; ⟨&quot;fixture&quot;,&quot;medium&quot;,.readOnly,#[],#[]⟩⟩
 
-<span class="keyword">def</span> pref : Entry Preference := ⟨<span class="literal">&quot;listing-address&quot;</span>,⟨.sapi,<span class="literal">&quot;sapi-a&quot;</span>⟩,⟨1,by decide⟩,some <span class="literal">&quot;teach&quot;</span>,
-  ⟨<span class="literal">&quot;listing forms&quot;</span>,<span class="literal">&quot;property address&quot;</span>⟩⟩
+def pref : Entry Preference := ⟨&quot;listing-address&quot;,⟨.sapi,&quot;sapi-a&quot;⟩,⟨1,by decide⟩,some &quot;teach&quot;,
+  ⟨&quot;listing forms&quot;,&quot;property address&quot;⟩⟩
 
-</code></pre></section><section class="widget"><header><span>modules/microservices/localhost/sapi4agent/sapi4agent.test.lean (new file) · Lean 4 · part 3/3</span><button data-copy="file0-2" type="button">Copy</button></header><pre><code id="file0-2" class="lean"><span class="keyword">def</span> offline : <span class="keyword">IO</span> UInt32 := <span class="keyword">do</span>
-  LSpec.lspecMain (<span class="keyword">do</span>
-    it <span class="literal">&quot;a missing rollout cannot pass a live turn check&quot;</span> <span class="keyword">do</span>
-      <span class="keyword">let</span> actual := LiveCodex.inspect <span class="literal">&quot;&quot;</span> <span class="literal">&quot;id&quot;</span> <span class="literal">&quot;[sapi-live 2 second do]&quot;</span> <span class="literal">&quot;gpt-6.2-sol&quot;</span> <span class="literal">&quot;medium&quot;</span> true
-      LSpec.expect (!actual.isOk) <span class="literal">&quot;accepted missing Codex evidence&quot;</span>
-    it <span class="literal">&quot;blank text is rejected&quot;</span> <span class="keyword">do</span>
-      letI : Decidable (AcceptedText <span class="literal">&quot;  &quot;</span>) := by unfold AcceptedText; infer_instance
-      TestEnv.assertRequirement <span class="literal">&quot;blank&quot;</span> (¬ AcceptedText <span class="literal">&quot;  &quot;</span>)
-    it <span class="literal">&quot;ignored impulse cannot produce a worker&quot;</span> <span class="keyword">do</span>
+def offline : IO UInt32 := do
+  LSpec.lspecMain (do
+    it &quot;a missing worker turn cannot satisfy the harness check&quot; do
+      let actual := LlmHarness.inspect [] 2 &quot;do&quot; &quot;Prepare a listing&quot; true
+      LSpec.expect (!actual.isOk) &quot;accepted missing worker evidence&quot;
+    it &quot;blank text is rejected&quot; do
+      letI : Decidable (AcceptedText &quot;  &quot;) := by unfold AcceptedText; infer_instance
+      TestEnv.assertRequirement &quot;blank&quot; (&#172; AcceptedText &quot;  &quot;)
+    it &quot;ignored impulse cannot produce a worker&quot; do
       letI : Decidable (IgnoredImpulse 204 0 false) := by unfold IgnoredImpulse; infer_instance
-      TestEnv.assertRequirement <span class="literal">&quot;no worker&quot;</span> (IgnoredImpulse 204 0 false)
-    it <span class="literal">&quot;resuming a slow worker awaits while new computer work submits&quot;</span> <span class="keyword">do</span>
-      letI : Decidable (DispatchMode (.resume .slow <span class="literal">&quot;s4&quot;</span>) .awaitReply) := by unfold DispatchMode; infer_instance
+      TestEnv.assertRequirement &quot;no worker&quot; (IgnoredImpulse 204 0 false)
+    it &quot;resuming a slow worker awaits while new computer work submits&quot; do
+      letI : Decidable (DispatchMode (.resume .slow &quot;s4&quot;) .awaitReply) := by unfold DispatchMode; infer_instance
       letI : Decidable (DispatchMode (.start .computerUse) .submit) := by unfold DispatchMode; infer_instance
-      TestEnv.assertRequirement <span class="literal">&quot;dispatch&quot;</span> (DispatchMode (.resume .slow <span class="literal">&quot;s4&quot;</span>) .awaitReply ∧ DispatchMode (.start .computerUse) .submit)
-    it <span class="literal">&quot;ambiguous and one-form corrections preserve the saved revision&quot;</span> <span class="keyword">do</span>
-      <span class="keyword">let</span> changed := {pref with value := ⟨<span class="literal">&quot;listing forms&quot;</span>,<span class="literal">&quot;correspondence address&quot;</span>⟩}
-      letI : Decidable (CorrectPreference .clarify pref pref <span class="literal">&quot;&quot;</span>) := by unfold CorrectPreference; infer_instance
-      letI : Decidable (CorrectPreference .thisCall pref changed <span class="literal">&quot;&quot;</span>) := by unfold CorrectPreference; infer_instance
-      TestEnv.assertRequirement <span class="literal">&quot;scope&quot;</span> (CorrectPreference .clarify pref pref <span class="literal">&quot;&quot;</span> ∧ ¬ CorrectPreference .thisCall pref changed <span class="literal">&quot;&quot;</span>)
-    it <span class="literal">&quot;activation requires passing the contract and judge within three candidates&quot;</span> <span class="keyword">do</span>
-      <span class="keyword">let</span> allowed (n : <span class="keyword">Nat</span>) (passed : <span class="keyword">Bool</span>) (v : Verdict) : <span class="keyword">Bool</span> := by
+      TestEnv.assertRequirement &quot;dispatch&quot; (DispatchMode (.resume .slow &quot;s4&quot;) .awaitReply ∧ DispatchMode (.start .computerUse) .submit)
+    it &quot;ambiguous and one-form corrections preserve the saved revision&quot; do
+      let changed := {pref with value := ⟨&quot;listing forms&quot;,&quot;correspondence address&quot;⟩}
+      letI : Decidable (CorrectPreference .clarify pref pref &quot;&quot;) := by unfold CorrectPreference; infer_instance
+      letI : Decidable (CorrectPreference .thisCall pref changed &quot;&quot;) := by unfold CorrectPreference; infer_instance
+      TestEnv.assertRequirement &quot;scope&quot; (CorrectPreference .clarify pref pref &quot;&quot; ∧ &#172; CorrectPreference .thisCall pref changed &quot;&quot;)
+    it &quot;activation requires passing the contract and judge within three candidates&quot; do
+      let allowed (n : Nat) (passed : Bool) (v : Verdict) : Bool := by
         letI : DecidableEq Verdict := fun a b =&gt; by cases a &lt;;&gt; cases b &lt;;&gt; simp &lt;;&gt; infer_instance
         letI : Decidable (MayActivate config n passed v) := by unfold MayActivate; infer_instance
         exact decide (MayActivate config n passed v)
       LSpec.expect (allowed 3 true .approve &amp;&amp; !allowed 4 true .approve &amp;&amp;
-        !allowed 1 false .approve &amp;&amp; !allowed 1 true (.criticize <span class="literal">&quot;revise&quot;</span>)) <span class="literal">&quot;activation gate&quot;</span>
-    it <span class="literal">&quot;submitted work needs a matching Location&quot;</span> <span class="keyword">do</span>
-      <span class="keyword">let</span> request : Step := {action := <span class="literal">&quot;request&quot;</span>, path := <span class="literal">&quot;/v1/calls&quot;</span>, statuses := [202], id := <span class="literal">&quot;c17&quot;</span>}
-      <span class="keyword">let</span> json := <span class="literal">&quot;{\&quot;call_id\&quot;:\&quot;c17\&quot;,\&quot;state\&quot;:\&quot;queued\&quot;,\&quot;log\&quot;:[],\&quot;result\&quot;:null}&quot;</span>
-      LSpec.expect ((verifyReply request ⟨202,some <span class="literal">&quot;/v1/calls/c17&quot;</span>,json⟩).isOk) <span class="literal">&quot;valid receipt rejected&quot;</span>
-      LSpec.expect ((verifyReply request ⟨202,none,json⟩).isOk == false) <span class="literal">&quot;bad receipt accepted&quot;</span>
-    it <span class="literal">&quot;result checks exclude request echoes in the log&quot;</span> <span class="keyword">do</span>
-      <span class="keyword">let</span> step : Step := {action := <span class="literal">&quot;wait&quot;</span>, statuses := [200], has := [<span class="literal">&quot;24 Cedar Lane&quot;</span>]}
-      <span class="keyword">let</span> json := <span class="literal">&quot;{\&quot;call_id\&quot;:\&quot;c17\&quot;,\&quot;state\&quot;:\&quot;succeeded\&quot;,\&quot;log\&quot;:[\&quot;24 Cedar Lane\&quot;],\&quot;result\&quot;:\&quot;8 Office Road\&quot;}&quot;</span>
-      LSpec.expect (!(verifyReply step ⟨200,none,json⟩).isOk) <span class="literal">&quot;wrong form passed&quot;</span>
+        !allowed 1 false .approve &amp;&amp; !allowed 1 true (.criticize &quot;revise&quot;)) &quot;activation gate&quot;
+    it &quot;submitted work needs a matching Location&quot; do
+      let request : Step := {action := &quot;request&quot;, path := &quot;/v1/calls&quot;, statuses := [202], id := &quot;c17&quot;}
+      let json := &quot;{\&quot;call_id\&quot;:\&quot;c17\&quot;,\&quot;state\&quot;:\&quot;queued\&quot;,\&quot;log\&quot;:[],\&quot;result\&quot;:null}&quot;
+      LSpec.expect ((verifyReply request ⟨202,some &quot;/v1/calls/c17&quot;,json⟩).isOk) &quot;valid receipt rejected&quot;
+      LSpec.expect ((verifyReply request ⟨202,none,json⟩).isOk == false) &quot;bad receipt accepted&quot;
+    it &quot;result checks exclude request echoes in the log&quot; do
+      let step : Step := {action := &quot;wait&quot;, statuses := [200], has := [&quot;24 Cedar Lane&quot;]}
+      let json := &quot;{\&quot;call_id\&quot;:\&quot;c17\&quot;,\&quot;state\&quot;:\&quot;succeeded\&quot;,\&quot;log\&quot;:[\&quot;24 Cedar Lane\&quot;],\&quot;result\&quot;:\&quot;8 Office Road\&quot;}&quot;
+      LSpec.expect (!(verifyReply step ⟨200,none,json⟩).isOk) &quot;wrong form passed&quot;
   ) []
 
-<span class="keyword">def</span> transportCheck (port : UInt16) : <span class="keyword">IO</span> UInt32 := <span class="keyword">do</span>
-  <span class="keyword">let</span> lean ← <span class="keyword">IO</span>.appPath
-  <span class="keyword">let</span> file ← <span class="keyword">IO</span>.FS.realPath <span class="literal">&quot;modules/microservices/localhost/sapi4agent/sapi4agent.test.lean&quot;</span>
-  <span class="keyword">IO</span>.FS.withTempDir fun folder =&gt; <span class="keyword">do</span>
-    <span class="keyword">let</span> cmd := <span class="keyword">#[&quot;--run&quot;,file.toString,&quot;--echo-child&quot;,toString port]</span>
-    <span class="keyword">let</span> s : Service := ⟨lean.toString,cmd,folder,port,← <span class="keyword">IO</span>.mkRef none,← <span class="keyword">IO</span>.mkRef 0,<span class="literal">&quot;transport&quot;</span>,← <span class="keyword">IO</span>.mkRef 0,← <span class="keyword">IO</span>.mkRef <span class="literal">&quot;&quot;</span>⟩
-    <span class="keyword">try</span>
-      <span class="keyword">for</span> _ <span class="keyword">in</span> [0:2] <span class="keyword">do</span>
+def transportCheck (port : UInt16) : IO UInt32 := do
+  let lean ← IO.appPath
+  let file ← IO.FS.realPath &quot;modules/microservices/localhost/sapi4agent/sapi4agent.test.lean&quot;
+  IO.FS.withTempDir fun folder =&gt; do
+    let cmd := #[&quot;--run&quot;,file.toString,&quot;--echo-child&quot;,toString port]
+    let s : Service := ⟨lean.toString,cmd,folder,port,← IO.mkRef none,← IO.mkRef 0,&quot;transport&quot;,← IO.mkRef 0,← IO.mkRef &quot;&quot;⟩
+    try
+      for _ in [0:2] do
         start s
-        <span class="keyword">let</span> reply ← send port {action := <span class="literal">&quot;request&quot;</span>, method := <span class="literal">&quot;POST&quot;</span>, path := <span class="literal">&quot;/probe&quot;</span>, body := <span class="literal">&quot;check UTF-8 ✓&quot;</span>}
-        <span class="keyword">unless</span> reply.code == 200 &amp;&amp; reply.body == <span class="literal">&quot;ok&quot;</span> <span class="keyword">do</span> throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;invalid echo&quot;</span>)
+        let reply ← send port {action := &quot;request&quot;, method := &quot;POST&quot;, path := &quot;/probe&quot;, body := &quot;check UTF-8 ✓&quot;}
+        unless reply.code == 200 &amp;&amp; reply.body == &quot;ok&quot; do throw (IO.userError &quot;invalid echo&quot;)
         halt s
-      <span class="keyword">IO</span>.println <span class="literal">&quot;PASS transport check: launched, posted, restarted, posted, stopped&quot;</span>
-      <span class="keyword">return</span> 0
-    <span class="keyword">finally</span>
+      IO.println &quot;PASS transport check: launched, posted, restarted, posted, stopped&quot;
+      return 0
+    finally
       halt s
 
-<span class="keyword">def</span> run (args : <span class="keyword">List</span> <span class="keyword">String</span>) : <span class="keyword">IO</span> UInt32 := <span class="keyword">do</span>
-  <span class="keyword">if</span> <span class="keyword">let</span> [<span class="literal">&quot;--echo-child&quot;</span>,p] := args <span class="keyword">then</span> <span class="keyword">return</span> ← TestEnv.runEcho (p.toNat?.getD 0).toUInt16
-  <span class="keyword">if</span> <span class="keyword">let</span> [<span class="literal">&quot;--transport-check&quot;</span>,p] := args <span class="keyword">then</span>
-    <span class="keyword">let</span> some n := p.toNat? | <span class="keyword">return</span> 2
-    <span class="keyword">if</span> n == 0 || n &gt; 65535 <span class="keyword">then</span> <span class="keyword">return</span> 2
-    <span class="keyword">return</span> ← transportCheck n.toUInt16
-  <span class="keyword">if</span> args == [<span class="literal">&quot;--codex-check&quot;</span>] <span class="keyword">then</span> <span class="keyword">return</span> ← LiveCodex.probe
-  LiveCodex.loadPins LiveCodex.configPath
-  <span class="keyword">let</span> loaded ← fixtures
-  <span class="keyword">IO</span>.println s!<span class="literal">&quot;validated {loaded.length} fixtures in user, falls and edge&quot;</span>
-  <span class="keyword">if</span> args == [<span class="literal">&quot;--check&quot;</span>] <span class="keyword">then</span> <span class="keyword">return</span> ← offline
-  <span class="keyword">let</span> <span class="literal">&quot;--live&quot;</span> :: portText :: exe :: extra := args | <span class="keyword">do</span>
-    <span class="keyword">IO</span>.eprintln <span class="literal">&quot;usage: --check | --live PORT ABSOLUTE_FOREGROUND_LAUNCHER [ARGS...]&quot;</span>
-    <span class="keyword">return</span> 2
-  <span class="keyword">let</span> some n := portText.toNat? | <span class="keyword">return</span> 2
-  <span class="keyword">if</span> n == 0 || n &gt; 65535 <span class="keyword">then</span> <span class="keyword">return</span> 2
-  <span class="keyword">if</span> !(← System.FilePath.pathExists exe) <span class="keyword">then</span>
-    <span class="keyword">IO</span>.eprintln s!<span class="literal">&quot;unavailable service launcher: {exe}&quot;</span>
-    <span class="keyword">IO</span>.println s!<span class="literal">&quot;total {loaded.length} passed 0 failed 0 skipped {loaded.length} unavailable 1&quot;</span>
-    <span class="keyword">return</span> 2
-  <span class="keyword">let</span> path ← <span class="keyword">IO</span>.FS.realPath exe
-  <span class="keyword">let</span> mut failed := 0
-  <span class="keyword">let</span> mut skipped := 0
-  <span class="keyword">for</span> c <span class="keyword">in</span> loaded <span class="keyword">do</span>
-    <span class="keyword">try</span>
-      runCase path.toString extra.toArray n.toUInt16 c
-      <span class="keyword">IO</span>.println s!<span class="literal">&quot;PASS {c.caseId}&quot;</span>
-    <span class="keyword">catch</span> e =&gt;
-      <span class="keyword">if</span> (toString e).contains <span class="literal">&quot;unavailable: non-loopback&quot;</span> <span class="keyword">then</span>
+/- Focused executable checks. Resume checks worker session IDs; boundary scenarios use
+   controlled worker responses so approval, rejection and stale approval are repeatable. -/
+def check (ok : Bool) (why : String) : IO Unit :=
+  unless ok do throw (IO.userError why)
+
+def callHTTP (s : Service) (id text : String) (operation := &quot;&quot;) : IO Json := do
+  let create := operation.isEmpty
+  let body := if text.isEmpty then &quot;&quot; else (Json.mkObj [(&quot;text&quot;,toJson text)]).compress
+  let step : Step := {
+    action := &quot;request&quot;, method := &quot;POST&quot;, key := if create then id else &quot;&quot;,
+    path := if create then &quot;/v1/calls&quot; else s!&quot;/v1/calls/{id}/{operation}&quot;, body, statuses := [200,202] }
+  let r ← send s.port step
+  check (step.statuses.contains r.code) s!&quot;{step.path} failed: {r.body}&quot;
+  IO.ofExcept (Json.parse r.body)
+
+def readJsonFile (p : System.FilePath) : IO Json := do
+  IO.ofExcept (Json.parse (← IO.FS.readFile p))
+
+def waitCall (s : Service) (id state : String) : IO Unit := do
+  let ready ← TestEnv.waitFor 240000 do
+    let reply ← send s.port {action := &quot;request&quot;, path := s!&quot;/v1/calls/{id}&quot;}
+    check (reply.code == 200) s!&quot;unknown call {id}&quot;
+    let call ← IO.ofExcept (Json.parse reply.body)
+    let phase := LlmHarness.field call &quot;state&quot;
+    if phase == &quot;failed&quot; &amp;&amp; phase != state then throw (IO.userError s!&quot;{id} failed: {call.compress}&quot;)
+    if state == &quot;waiting-input&quot; then
+      let result ← IO.ofExcept (call.getObjValAs? (Option String) &quot;result&quot;)
+      return phase == &quot;running&quot; &amp;&amp; result.isSome
+    return phase == state
+  check ready s!&quot;{id} did not reach {state}&quot;
+
+def workerProof (s : Service) (id : String) (fresh : Bool) : IO (String &#215; LlmHarness.Proof) := do
+  let gen ← s.generation.get
+  let proof ← LlmHarness.proveTurn s.folder gen id &quot;do&quot; fresh
+  return (proof.session, proof)
+
+def checkResumeOwnership (s : Service) : IO Unit := do
+  let a := &quot;Open the fixture listing form. Wait for the missing listing ID before filling it.&quot;
+  let c := &quot;Open the second fixture listing form.&quot;
+  discard &lt;| callHTTP s &quot;owner-a&quot; a
+  waitCall s &quot;owner-a&quot; &quot;waiting-input&quot;
+  let (first, _) ← workerProof s &quot;owner-a&quot; true
+  discard &lt;| callHTTP s &quot;queued-c&quot; c
+  waitCall s &quot;queued-c&quot; &quot;queued&quot;
+  for id in [&quot;queued-c&quot;,&quot;owner-a&quot;] do
+    discard &lt;| callHTTP s id &quot;&quot; &quot;stop&quot;
+    waitCall s id &quot;stopped&quot;
+  discard &lt;| callHTTP s &quot;owner-b&quot; &quot;Prepare listing B-31. Property address 17 Cedar Way. Return only the listing ID and property address.&quot;
+  waitCall s &quot;owner-b&quot; &quot;succeeded&quot;
+  let (second, _) ← workerProof s &quot;owner-b&quot; true
+  check (first != second) &quot;call B used A&#39;s thread&quot;
+  -- A new generation also makes the evidence for A&#39;s resumed turn unambiguous.
+  halt s
+  start s
+  for (id, name, fresh) in [(&quot;owner-a&quot;,&quot;A-51&quot;,false),(&quot;queued-c&quot;,&quot;C-72&quot;,true)] do
+    let pending := s!&quot;Continue with listing ID {name}. The property address is 47 Birch Row. Return just the listing ID.&quot;
+    discard &lt;| callHTTP s id pending &quot;follow-up&quot;
+    discard &lt;| callHTTP s id &quot;&quot; &quot;resume&quot;
+    waitCall s id &quot;succeeded&quot;
+    let (sid, proof) ← workerProof s id fresh
+    check (if fresh then sid != first &amp;&amp; sid != second else sid == first) s!&quot;wrong resume target for {id}&quot;
+    let original := if fresh then c else a
+    check (proof.packet.contains original &amp;&amp; proof.packet.contains pending &amp;&amp; proof.answer.contains name)
+      s!&quot;{id} did not continue with its request and pending text&quot;
+  IO.println &quot;PASS resume ownership: A reused its thread after B; sessionless C started fresh with pending text&quot;
+
+def demoBrain (reply : String) : String := String.intercalate &quot;\n&quot; [
+  &quot;module Main where&quot;, &quot;import System.Environment&quot;, &quot;import System.Process&quot;, &quot;main :: IO ()&quot;, &quot;main = do&quot;,
+  &quot;  [method] &lt;- getArgs&quot;, &quot;  input &lt;- getContents&quot;, &quot;  host &lt;- readFile \&quot;service.path\&quot;&quot;,
+  &quot;  if method == \&quot;retrieve\&quot; then writeFile \&quot;observed.json\&quot; input else pure ()&quot;,
+  &quot;  if method == \&quot;autoReply\&quot;&quot;,
+  &quot;    then putStr (show &quot; ++ (toJson reply).compress ++ &quot;)&quot;,
+  &quot;    else readProcess host [\&quot;brain\&quot;, method] input &gt;&gt;= putStr&quot;,&quot;&quot;]
+
+def readLines (p : System.FilePath) : IO (List Json) := do
+  let content ← IO.FS.readFile p
+  ((content.splitOn &quot;\n&quot;).filter (!&#183;.trimAscii.isEmpty)).mapM (fun line =&gt; IO.ofExcept (Json.parse line))
+
+def checkReview (s : Service) : IO Unit := do
+  let target := s.folder / &quot;brain.hs&quot;
+  let old := ((demoBrain &quot;old pong&quot;).trimAsciiEnd.toString).replace &quot;\n&quot; &quot;\r\n&quot;
+  let next := (demoBrain &quot;approved pong&quot;).trimAsciiEnd.toString
+  IO.FS.writeFile target old
+  IO.FS.writeFile (s.folder / &quot;candidate.hs&quot;) next
+  let ping := fun id answer =&gt; do
+    let r ← callHTTP s id &quot;ping&quot;
+    check (LlmHarness.field r &quot;result&quot; == answer) s!&quot;{id} returned {r.compress}&quot;
+  ping &quot;before&quot; &quot;old pong&quot;
+  for (id, state, verdict) in [(&quot;reject&quot;,&quot;failed&quot;,&quot;reject&quot;),(&quot;stale&quot;,&quot;failed&quot;,&quot;stale&quot;),(&quot;approve&quot;,&quot;succeeded&quot;,&quot;approve&quot;)] do
+    let before ← IO.FS.readFile target
+    discard &lt;| callHTTP s id s!&quot;Update brain: {verdict} revision&quot;
+    waitCall s id state
+    let packets := (← readLines (s.folder / &quot;judge.jsonl&quot;)).filter
+      (fun j =&gt; LlmHarness.field j &quot;request&quot; == s!&quot;Update brain: {verdict} revision&quot;)
+    check (!packets.isEmpty &amp;&amp; packets.length ≤ 3) s!&quot;unexpected judge attempts for {id}&quot;
+    if let some p := packets.head? then
+      check (LlmHarness.field p &quot;path&quot; == &quot;brain.hs&quot; &amp;&amp; LlmHarness.field p &quot;before&quot; == before &amp;&amp;
+        LlmHarness.field p &quot;after&quot; == next) s!&quot;{id}: judge did not see the actual file transition&quot;
+      let diff := LlmHarness.field p &quot;diff&quot;
+      check (diff.contains &quot;@@&quot; &amp;&amp; diff.contains &quot;-    then putStr (show \&quot;old pong\&quot;)&quot; &amp;&amp;
+        diff.contains &quot;+    then putStr (show \&quot;approved pong\&quot;)&quot;) s!&quot;{id}: missing unified change&quot;
+      -- Apply the exact reviewed patch to a clean copy and compare the full file.
+      IO.FS.withTempDir fun copy =&gt; do
+        IO.FS.writeFile (copy / &quot;brain.hs&quot;) before
+        IO.FS.writeFile (copy / &quot;review.diff&quot;) diff
+        let applied ← IO.Process.output {cmd := &quot;git&quot;, args := #[&quot;-c&quot;,&quot;core.autocrlf=false&quot;,&quot;apply&quot;,&quot;--binary&quot;,&quot;review.diff&quot;], cwd := some copy}
+        check (applied.exitCode == 0) s!&quot;judge diff did not apply: {applied.stderr}&quot;
+        let actual ← IO.FS.readFile (copy / &quot;brain.hs&quot;)
+        check (actual == next) s!&quot;judge diff produced different contents: {repr actual}; expected {repr next}&quot;
+    let expected := if id == &quot;approve&quot; then next else if id == &quot;stale&quot; then before ++ &quot;-- external edit\n&quot; else before
+    check ((← IO.FS.readFile target) == expected) s!&quot;{id}: wrong active source&quot;
+    ping (id ++ &quot;-ping&quot;) (if id == &quot;approve&quot; then &quot;approved pong&quot; else &quot;old pong&quot;)
+  IO.println &quot;PASS reviewed brain: rejection and stale approval preserved the active version; approved patch changed ping&quot;
+
+def checkMemoryRoundTrip (s : Service) : IO Unit := do
+  discard &lt;| callHTTP s &quot;remember&quot; &quot;Record a future lease hypothesis&quot;
+  let logged := (← readLines (s.folder / &quot;episodic.jsonl&quot;)).find? (fun j =&gt; LlmHarness.field j &quot;id&quot; == &quot;remember&quot;)
+  let some episode := logged | throw (IO.userError &quot;no episode for remember&quot;)
+  let value ← IO.ofExcept (episode.getObjVal? &quot;value&quot;)
+  check ((← IO.ofExcept (value.getObjValAs? (List String) &quot;tags&quot;)) == [&quot;review&quot;,&quot;leasing&quot;]) &quot;lost episode tags&quot;
+  let expectations ← IO.ofExcept (fromJson? (← readJsonFile (s.folder / &quot;anticipatory.json&quot;)) : Except String (List Json))
+  let some e := expectations.find? (fun j =&gt; LlmHarness.field j &quot;id&quot; == &quot;future-lease&quot;)
+    | throw (IO.userError &quot;no saved expectation&quot;)
+  let expected ← IO.ofExcept &lt;| Json.parse &quot;{\&quot;kind\&quot;:\&quot;hypothesis\&quot;,\&quot;meaning\&quot;:\&quot;Lease renewal is likely\&quot;,\&quot;relevance\&quot;:{\&quot;kind\&quot;:\&quot;window\&quot;,\&quot;fromMs\&quot;:4000000000000,\&quot;untilMs\&quot;:4100000000000},\&quot;due\&quot;:4090000000000}&quot;
+  check ((← IO.ofExcept (e.getObjVal? &quot;value&quot;)) == expected) &quot;expectation fields changed&quot;
+  halt s
+  start s
+  discard &lt;| callHTTP s &quot;probe&quot; &quot;ping&quot;
+  let packet ← readJsonFile (s.folder / &quot;observed.json&quot;)
+  let memory ← IO.ofExcept (packet.getObjVal? &quot;context&quot; &gt;&gt;= (&#183;.getObjVal? &quot;memory&quot;))
+  for (key,record) in [(&quot;episodic&quot;,episode),(&quot;anticipatory&quot;,e)] do
+    let records ← IO.ofExcept &lt;| memory.getObjValAs? (List Json) key
+    check (records.contains record) s!&quot;{key} changed across restart&quot;
+  IO.println &quot;PASS memory round trip: tags, hypothesis kind, relevance window and due time survived restart&quot;
+
+def focused (port : UInt16) (cmd : System.FilePath) : IO UInt32 := do
+  let exe ← IO.FS.realPath cmd
+  IO.FS.withTempDir fun folder =&gt; do
+    LlmHarness.seed folder false
+    IO.FS.writeFile (folder / &quot;service.path&quot;) exe.toString
+    let s : Service := ⟨exe.toString,#[&quot;serve&quot;,&quot;.&quot;,toString port],folder,port,← IO.mkRef none,← IO.mkRef 0,
+      &quot;focused&quot;,← IO.mkRef 0,← IO.mkRef &quot;&quot;⟩
+    try
+      start s
+      checkResumeOwnership s
+      checkReview s
+      checkMemoryRoundTrip s
+      return 0
+    finally halt s
+
+def run (args : List String) : IO UInt32 := do
+  if let [&quot;--mock&quot;,role] := args then return ← LlmHarness.mock role none
+  if let [&quot;--mock&quot;,role,sid] := args then return ← LlmHarness.mock role (some sid)
+  if let &quot;--observe&quot; :: role :: mode :: cmd :: rest := args then return ← LlmHarness.observe role mode cmd rest
+  if let [&quot;--focused&quot;,port,cmd] := args then
+    let some n := port.toNat? | return 2
+    if n == 0 || n &gt; 65535 then return 2
+    return ← focused n.toUInt16 cmd
+  if let [&quot;--echo-child&quot;,p] := args then
+    return ← TestEnv.runEcho (p.toNat?.getD 0).toUInt16 { path := &quot;/alive&quot;, answersAlive := true }
+  if let [&quot;--transport-check&quot;,p] := args then
+    let some n := p.toNat? | return 2
+    if n == 0 || n &gt; 65535 then return 2
+    return ← transportCheck n.toUInt16
+  let loaded ← fixtures
+  IO.println s!&quot;validated {loaded.length} fixtures in user, falls and edge&quot;
+  if args == [&quot;--check&quot;] then return ← offline
+  let mode :: portText :: exe :: extra := args | do
+    IO.eprintln &quot;usage: --check | --suite PORT SERVICE [ARGS...] | --focused PORT SERVICE&quot;
+    return 2
+  unless mode == &quot;--suite&quot; || mode == &quot;--real-suite&quot; do return 2
+  let some n := portText.toNat? | return 2
+  if n == 0 || n &gt; 65535 then return 2
+  if !(← System.FilePath.pathExists exe) then
+    IO.eprintln s!&quot;unavailable service launcher: {exe}&quot;
+    IO.println s!&quot;total {loaded.length} passed 0 failed 0 skipped {loaded.length} unavailable 1&quot;
+    return 2
+  let path ← IO.FS.realPath exe
+  let mut failed := 0
+  let mut skipped := 0
+  for c in loaded do
+    try
+      runCase path.toString extra.toArray n.toUInt16 c (mode == &quot;--real-suite&quot;)
+      IO.println s!&quot;PASS {c.caseId}&quot;
+    catch e =&gt;
+      if (toString e).contains &quot;unavailable: non-loopback&quot; then
         skipped := skipped + 1
-        <span class="keyword">IO</span>.println s!<span class="literal">&quot;SKIP {c.caseId}: {e}&quot;</span>
-      <span class="keyword">else</span>
+        IO.println s!&quot;SKIP {c.caseId}: {e}&quot;
+      else
         failed := failed + 1
-        <span class="keyword">IO</span>.eprintln s!<span class="literal">&quot;FAIL {c.caseId}: {e}&quot;</span>
-  <span class="keyword">IO</span>.println s!<span class="literal">&quot;total {loaded.length} passed {loaded.length - failed - skipped} failed {failed} skipped {skipped} unavailable {skipped}&quot;</span>
-  <span class="keyword">return</span> <span class="keyword">if</span> failed + skipped == 0 <span class="keyword">then</span> 0 <span class="keyword">else</span> 1
+        IO.eprintln s!&quot;FAIL {c.caseId}: {e}&quot;
+  IO.println s!&quot;total {loaded.length} passed {loaded.length - failed - skipped} failed {failed} skipped {skipped} unavailable {skipped}&quot;
+  return if failed + skipped == 0 then 0 else 1
 
-<span class="keyword">end</span> SapiTests
+end SapiTests
 
-<span class="keyword">def</span> main (args : <span class="keyword">List</span> <span class="keyword">String</span>) : <span class="keyword">IO</span> UInt32 := <span class="keyword">do</span>
-  <span class="keyword">try</span> SapiTests.run args <span class="keyword">catch</span> e =&gt; <span class="keyword">IO</span>.eprintln (toString e); <span class="keyword">return</span> 1
+def main (args : List String) : IO UInt32 := do
+  try SapiTests.run args catch e =&gt; IO.eprintln (toString e); return 1
 
-</code></pre></section><section class="widget"><header><span>modules/microservices/localhost/sapi4agent/fixtures/sapi4agent/user.toml (new file) · TOML · part 1/1</span><button data-copy="file1-0" type="button">Copy</button></header><pre><code id="file1-0" class="toml"><span class="comment"># Pure code</span>
-<span class="comment"># Initial state: fresh Sapi folder and empty worker history.</span>
+</code></pre></section>
+<section class="widget"><header><a href="../modules/microservices/localhost/sapi4agent/sapi4agent.llmharness.lean">sapi4agent.llmharness.lean</a><button type="button" data-copy="source1">Copy</button></header><pre><code id="source1">import TestEnv
+
+namespace LlmHarness
+open Lean
+
+def fixtureDir : System.FilePath := &quot;modules/microservices/localhost/sapi4agent/fixtures/sapi4agent&quot;
+
+def field (j : Json) (k : String) : String := (j.getObjValAs? String k).toOption.getD &quot;&quot;
+
+structure Proof where
+  session : String
+  packet : String
+  answer : String
+
+def inspect (rows : List Json) (generation : Nat) (role request : String) (fresh : Bool) :
+    Except String Proof := do
+  let turns := rows.filter fun row =&gt;
+    (row.getObjValAs? Nat &quot;generation&quot;).toOption == some generation &amp;&amp;
+    field row &quot;role&quot; == role &amp;&amp; field row &quot;request&quot; == request
+  let some row := turns.getLast? | throw s!&quot;missing mock {role} turn for {request}&quot;
+  let sid := field row &quot;session&quot;
+  let input := field row &quot;packet&quot;
+  let reply := field row &quot;reply&quot;
+  let resumed ← row.getObjValAs? Bool &quot;resumed&quot;
+  if sid.isEmpty || input.isEmpty || reply.isEmpty || (fresh &amp;&amp; resumed) then
+    throw s!&quot;incomplete or unexpectedly resumed mock {role} turn&quot;
+  return ⟨sid,input,reply⟩
+
+def proveTurn (folder : System.FilePath) (generation : Nat) (id role : String)
+    (fresh : Bool) : IO Proof := do
+  let state ← IO.ofExcept (Json.parse (← IO.FS.readFile (folder / &quot;state.json&quot;)))
+  let calls ← IO.ofExcept (state.getObjValAs? (List Json) &quot;calls&quot;)
+  let some call := calls.find? (fun c =&gt; field c &quot;call_id&quot; == id) | throw (IO.userError s!&quot;unknown call {id}&quot;)
+  let raw ← IO.FS.readFile (folder / s!&quot;llmharness-{role}.jsonl&quot;)
+  let rows ← (raw.splitOn &quot;\n&quot; |&gt;.filter (!&#183;.trimAscii.isEmpty)).mapM (fun l =&gt; IO.ofExcept (Json.parse l))
+  IO.ofExcept (inspect rows generation role (field call &quot;request&quot;) fresh)
+
+private def get (j : Json) (k : String) := (j.getObjVal? k).toOption.getD Json.null
+private def rows (j : Json) := j.getArr?.toOption.getD #[]
+private def first (j : Json) := (rows j)[0]?.getD Json.null
+
+private def logFile (role : String) : System.FilePath := s!&quot;llmharness-{role}.jsonl&quot;
+
+private def appendLine (file : System.FilePath) (line : String) : IO Unit :=
+  IO.FS.withFile file .append fun h =&gt; h.putStrLn line
+
+private def record (role session : String) (resumed : Bool) (payload reply : String) (task : Json) : IO Unit := do
+  let gen := (← IO.getEnv &quot;SAPI_TEST_GENERATION&quot;).bind String.toNat?
+  let req := field (if role == &quot;judge&quot; then task else get task &quot;packet&quot;) &quot;request&quot;
+  appendLine (logFile role) (json% {generation: $(gen.getD 0), role: $role, session: $session,
+    resumed: $resumed, request: $req, packet: $payload, reply: $reply}).compress
+
+private def emit (event : Json) : IO Unit := do
+  let out ← IO.getStdout
+  out.putStrLn event.compress
+  out.flush
+
+private def preference (instruction : String) :=
+  json% {kind: &quot;preferences&quot;, id: &quot;listing-address&quot;, value: {appliesTo: &quot;listing forms&quot;, instruction: $instruction}}
+
+private def candidate (entry : Json) (updates : List Json := []) :=
+  json% {result: &quot;submitted&quot;, updates: $updates, candidate: $entry}
+
+private def codeReply (task : Json) (request : String) : IO Json := do
+  if request.contains &quot;brain&quot; then
+    let src ← IO.FS.readFile &quot;candidate.hs&quot;
+    return candidate (json% {kind: &quot;brain&quot;, id: &quot;brain&quot;, value: {source: $src}})
+  let catalog := get task &quot;catalog&quot;
+  if request.contains &quot;procedure&quot; || request.contains &quot;skill&quot; then
+    let old := first (get catalog &quot;skills&quot;)
+    if old != Json.null then
+      let v := get old &quot;value&quot;
+      let steps := (rows (get v &quot;steps&quot;)).pop.push &quot;Start the summary with Review ID.&quot;
+      return candidate (old.setObjVal! &quot;value&quot; (v.setObjVal! &quot;steps&quot; (toJson steps)))
+    return candidate (json% {kind: &quot;skills&quot;, id: &quot;fill-listing-form&quot;, value: {trigger: &quot;listing forms&quot;,
+      steps: [&quot;Match listing ID&quot;,&quot;Use the saved address preference&quot;,&quot;Show both fields&quot;], workedExample: &quot;A-11 uses 16 Oak Lane&quot;}})
+      [preference &quot;Use the property address.&quot;]
+  if request.toLower.contains &quot;app&quot; then
+    let old := first (get catalog &quot;sapps&quot;)
+    if old != Json.null then
+      let v := get old &quot;value&quot;
+      return candidate (old.setObjVal! &quot;value&quot; (v.setObjVal! &quot;html&quot; (toJson (field v &quot;html&quot; ++ &quot;&lt;label&gt;Missing address&lt;/label&gt;&quot;))))
+    return candidate (json% {kind: &quot;sapps&quot;, id: &quot;form-review&quot;, value: {purpose: &quot;review forms&quot;, html: &quot;&lt;h1&gt;Listing Review&lt;/h1&gt;&quot;}})
+  throw (IO.userError &quot;unknown code fixture&quot;)
+
+private def judgeReply (task : Json) (request : String) : IO Json := do
+  if field (get task &quot;candidate&quot;) &quot;kind&quot; != &quot;brain&quot; then return json% {verdict: &quot;approve&quot;}
+  appendLine &quot;judge.jsonl&quot; task.compress
+  let stale := request.contains &quot;stale revision&quot; &amp;&amp; !(← System.FilePath.pathExists &quot;outside-edit&quot;)
+  if stale then
+    appendLine &quot;brain.hs&quot; &quot;-- external edit&quot;
+    IO.FS.writeFile &quot;outside-edit&quot; &quot;&quot;
+  let verdict := if stale || request.contains &quot;approve revision&quot; then &quot;approve&quot; else &quot;criticize&quot;
+  return json% {verdict: $verdict, rationale: &quot;controlled review&quot;}
+
+private def listingId (text : String) : IO String := do
+  for word in text.splitOn &quot; &quot; do
+    let [tag,tail] := word.splitOn &quot;-&quot; | continue
+    let digits := String.ofList (tail.toList.takeWhile Char.isDigit)
+    if !tag.isEmpty &amp;&amp; tag.toList.all Char.isUpper &amp;&amp; !digits.isEmpty then return tag ++ &quot;-&quot; ++ digits
+  throw (IO.userError &quot;missing fixture identifier&quot;)
+
+private def afterLabel (text label : String) : IO String := do
+  let some tail := (text.splitOn label)[1]? | throw (IO.userError s!&quot;missing {label}&quot;)
+  return ((tail.splitOn &quot;.&quot;).headD &quot;&quot;).trimAscii.toString
+
+private def ordinary (ctx : Json) : IO (String &#215; Json) := do
+  let req := field ctx &quot;request&quot;
+  let pending := (ctx.getObjValAs? (List String) &quot;pending&quot;).toOption.getD []
+  let empty := Json.mkObj []
+  if !pending.isEmpty then return (← listingId (String.intercalate &quot; &quot; pending), empty)
+  if req.toLower.contains &quot;wait for&quot; then return (&quot;Waiting for the listing ID&quot;, json% {needsInput: true})
+  if req.contains &quot;contact card&quot; then return (← afterLabel req &quot;for &quot;, empty)
+  if req.contains &quot;Property address &quot; then
+    let rules := rows (get ctx &quot;preferences&quot;)
+    let other := req.toLower.contains &quot;this form only&quot; || rules.any (fun r =&gt; (field (get r &quot;value&quot;) &quot;instruction&quot;).contains &quot;correspondence&quot;)
+    let addr ← afterLabel req (if other then &quot;Correspondence address &quot; else &quot;Property address &quot;)
+    let revised := (rows (get ctx &quot;skills&quot;)).any fun r =&gt; (get (get r &quot;value&quot;) &quot;steps&quot;).compress.contains &quot;Review ID&quot;
+    let label := if revised then &quot;Review ID&quot; else &quot;Listing ID&quot;
+    return (s!&quot;{label}: {← listingId req}\nAddress: {addr}&quot;, empty)
+  if req.contains &quot;From now on&quot; then return (&quot;Saved&quot;,json% {updates: $([preference &quot;Use the correspondence address.&quot;])})
+  if req.contains &quot;hypothesis&quot; then
+    return (&quot;recorded&quot;, json% {tags: [&quot;review&quot;,&quot;leasing&quot;], updates: [{kind: &quot;anticipatory&quot;, id: &quot;future-lease&quot;,
+      value: {kind: &quot;hypothesis&quot;, meaning: &quot;Lease renewal is likely&quot;, relevance: {kind: &quot;window&quot;,
+        fromMs: 4000000000000, untilMs: 4100000000000}, due: 4090000000000}}]})
+  return (← listingId req, empty)
+
+private def packetJson (s : String) := Json.parse (((s.trimAscii.toString.splitOn &quot;\n&quot;).getLast?).getD &quot;&quot;)
+
+def mock (role : String) (saved : Option String) : IO UInt32 := do
+  let payload ← (← IO.getStdin).readToEnd
+  let task ← IO.ofExcept (packetJson payload)
+  let path := logFile role
+  let old ← if ← path.pathExists then IO.FS.lines path else pure #[]
+  let generation := (← IO.getEnv &quot;SAPI_TEST_GENERATION&quot;).getD &quot;0&quot;
+  let sid := saved.getD s!&quot;{role}-{generation}-{old.size+1}&quot;
+  if saved.isSome &amp;&amp; !old.any (fun l =&gt; (Json.parse l).toOption.any fun j =&gt; field j &quot;session&quot; == sid) then
+    throw (IO.userError &quot;unknown fixture session&quot;)
+  emit (json% {event: &quot;session&quot;, session: $sid})
+  emit (json% {event: &quot;progress&quot;, message: &quot;Processing request&quot;})
+  let ctx := get task &quot;packet&quot;
+  let reply ← if role == &quot;judge&quot; then pure (← judgeReply task (field task &quot;request&quot;)).compress
+    else if role == &quot;code&quot; then pure (← codeReply task (field ctx &quot;request&quot;)).compress
+    else do
+      let (text,metadata) ← ordinary ctx
+      pure (text ++ &quot;\n---SAPI-METADATA---\n&quot; ++ metadata.compress)
+  record role sid saved.isSome payload reply task
+  emit (json% {event: &quot;reply&quot;, text: $reply})
+  return 0
+
+private def toml (path : System.FilePath) : IO Json := do
+  let ctx := Lean.Parser.mkInputContext (← IO.FS.readFile path) path.toString
+  let .ok t ← (Lake.Toml.loadToml ctx).toBaseIO | throw (IO.userError s!&quot;invalid adapter {path}&quot;)
+  return TestEnv.jsonOf (.table .missing t)
+
+private def nested (j : Json) (path : String) := (path.splitOn &quot;.&quot;).foldl get j
+
+def observe (role mode cmd : String) (args : List String) : IO UInt32 := do
+  let h := get (← toml &quot;connect.toml&quot;) &quot;harness&quot;
+  let input ← (← IO.getStdin).readToEnd
+  let task ← IO.ofExcept (packetJson input)
+  let (stdin,child) ← (← IO.Process.spawn {cmd, args := args.toArray, stdin := .piped, stdout := .piped}).takeStdin
+  let writing ← IO.asTask (prio := .dedicated) (stdin.putStr input *&gt; stdin.flush)
+  let out ← IO.getStdout
+  let mut sid := &quot;&quot;
+  let mut reply := &quot;&quot;
+  repeat
+    let line ← child.stdout.getLine
+    if line.isEmpty then break
+    out.putStr line
+    out.flush
+    let .ok event := Json.parse line | continue
+    let read := fun k =&gt; ((nested event (field h k)).getStr?).toOption.getD &quot;&quot;
+    let kind := read &quot;typePath&quot;
+    if kind == field h &quot;sessionEvent&quot; then sid := read &quot;sessionPath&quot;
+    if kind == field h &quot;replyEvent&quot; &amp;&amp; ((field h &quot;replyKindPath&quot;).isEmpty || read &quot;replyKindPath&quot; == field h &quot;replyKind&quot;) then
+      reply := read &quot;replyPath&quot;
+  let status ← child.wait
+  IO.ofExcept writing.get
+  if status == 0 &amp;&amp; !sid.isEmpty &amp;&amp; !reply.isEmpty then record role sid (mode == &quot;resume&quot;) input reply task
+  return status
+
+def seed (folder : System.FilePath) (allowExternal := false) : IO Unit := do
+  let runner ← IO.FS.realPath (fixtureDir.parent.get!.parent.get! / &quot;sapi4agent.test.lean&quot;)
+  let lean ← IO.appPath
+  let dest := folder / &quot;connect.toml&quot;
+  if !allowExternal then
+    let profile ← IO.FS.readFile (fixtureDir / &quot;connect.toml&quot;)
+    IO.FS.writeFile dest ((profile.replace &quot;\&quot;lean\&quot;&quot; (toJson lean.toString).compress).replace &quot;\&quot;runner\&quot;&quot; (toJson runner.toString).compress)
+    return
+  let some path ← IO.getEnv &quot;SAPI_TEST_CONNECT&quot; | throw (IO.userError &quot;--real-suite requires an explicit SAPI_TEST_CONNECT adapter&quot;)
+  let cfg ← toml path
+  let h := get cfg &quot;harness&quot;
+  let cmd := ((← IO.getEnv (field cfg &quot;executableEnv&quot;)).getD (field cfg &quot;executable&quot;))
+  let mut result := #[]
+  let mut tableName := &quot;&quot;
+  for line in (← IO.FS.readFile path).splitOn &quot;\n&quot; do
+    let clean := line.trimAscii.toString
+    if clean.startsWith &quot;[&quot; then tableName := clean
+    let key := ((clean.splitOn &quot;=&quot;).headD &quot;&quot;).trimAscii.toString
+    if tableName == &quot;&quot; &amp;&amp; key == &quot;executableEnv&quot; then continue
+    if tableName == &quot;&quot; &amp;&amp; key == &quot;executable&quot; then result := result.push (&quot;executable = &quot; ++ (toJson lean.toString).compress)
+    else if tableName == &quot;[harness]&quot; &amp;&amp; [&quot;newArgs&quot;,&quot;resumeArgs&quot;].contains key then
+      let original ← IO.ofExcept (h.getObjValAs? (List String) key)
+      let mode := if key == &quot;newArgs&quot; then &quot;new&quot; else &quot;resume&quot;
+      let argv := [&quot;--run&quot;,runner.toString,&quot;--observe&quot;,&quot;{role}&quot;,mode,cmd] ++ original
+      result := result.push (key ++ &quot; = &quot; ++ (toJson argv).compress)
+    else result := result.push line
+  IO.FS.writeFile dest (String.intercalate &quot;\n&quot; result.toList)
+
+end LlmHarness</code></pre></section>
+<section class="widget"><header><a href="../modules/microservices/localhost/sapi4agent/fixtures/sapi4agent/connect.toml">connect.toml</a><button type="button" data-copy="source2">Copy</button></header><pre><code id="source2">executable = &quot;lean&quot;
+
+[harness]
+newArgs = [&quot;--run&quot;, &quot;runner&quot;, &quot;--mock&quot;, &quot;{role}&quot;]
+resumeArgs = [&quot;--run&quot;, &quot;runner&quot;, &quot;--mock&quot;, &quot;{role}&quot;, &quot;{session}&quot;]
+typePath = &quot;event&quot;
+sessionEvent = &quot;session&quot;
+sessionPath = &quot;session&quot;
+progressEvent = &quot;progress&quot;
+progressPath = &quot;message&quot;
+replyEvent = &quot;reply&quot;
+replyPath = &quot;text&quot;
+</code></pre></section>
+
+<section class="widget"><header><a href="../modules/microservices/localhost/sapi4agent/fixtures/sapi4agent/user.toml">user.toml</a><button type="button" data-copy="source4">Copy</button></header><pre><code id="source4"># Pure code
+# Initial state: fresh Sapi folder and empty worker history.
 
 [cases.learn-restart-correct]
-kind = <span class="literal">&quot;user&quot;</span>
-covers = [<span class="literal">&quot;WorkerContext&quot;</span>,<span class="literal">&quot;PreferenceReceipt&quot;</span>]
+kind = "user"
+covers = ["WorkerContext","PreferenceReceipt"]
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;teach-17a&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;For listing forms use the property address. Save a skill named fill-listing-form: match listing ID, resolve Address using the saved preference, then show both fields for review. Worked example: A-11 uses 16 Oak Lane, not its correspondence address 2 Post Road. Report when saved and approved.&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'teach-17a'
+body = '{"text":"For listing forms use the property address. Save a skill named fill-listing-form: match listing ID, resolve Address using the saved preference, then show both fields for review. Worked example: A-11 uses 16 Oak Lane, not its correspondence address 2 Post Road. Report when saved and approved."}'
 statuses = [200,202]
-id = &#x27;teach-17a&#x27;
+id = 'teach-17a'
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/teach-17a&#x27;
-id = &#x27;teach-17a&#x27;
-liveRoles = [<span class="literal">&quot;code&quot;</span>, <span class="literal">&quot;judge&quot;</span>]
-states = [<span class="literal">&quot;succeeded&quot;</span>]
+action = 'wait'
+path = '/v1/calls/teach-17a'
+id = 'teach-17a'
+workerRoles = ["code", "judge"]
+states = ["succeeded"]
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;rememberHistory&#x27;
+action = 'rememberHistory'
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;restart&#x27;
+action = 'restart'
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;second&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;Prepare listing B-42. Property address 24 Cedar Lane. Correspondence address 8 Office Road. Return only the listing ID and resolved Address field.&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'second'
+body = '{"text":"Prepare listing B-42. Property address 24 Cedar Lane. Correspondence address 8 Office Road. Return only the listing ID and resolved Address field."}'
 statuses = [200,202]
-id = &#x27;second&#x27;
+id = 'second'
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/second&#x27;
-id = &#x27;second&#x27;
-liveRoles = [<span class="literal">&quot;do&quot;</span>]
+action = 'wait'
+path = '/v1/calls/second'
+id = 'second'
+workerRoles = ["do"]
 freshWorker = true
-packetHas = [<span class="literal">&quot;fill-listing-form&quot;</span>, <span class="literal">&quot;property address&quot;</span>, <span class="literal">&quot;24 Cedar Lane&quot;</span>]
+packetHas = ["fill-listing-form", "property address", "24 Cedar Lane"]
 matchDraft = true
-skillRevision = &#x27;capture&#x27;
-states = [<span class="literal">&quot;succeeded&quot;</span>]
-has = [<span class="literal">&quot;B-42&quot;</span>,<span class="literal">&quot;24 Cedar Lane&quot;</span>]
-lacks = [<span class="literal">&quot;16 Oak Lane&quot;</span>,<span class="literal">&quot;8 Office Road&quot;</span>]
-logHas = [<span class="literal">&quot;fill-listing-form&quot;</span>]
+skillRevision = 'capture'
+states = ["succeeded"]
+has = ["B-42","24 Cedar Lane"]
+lacks = ["16 Oak Lane","8 Office Road"]
+logHas = ["fill-listing-form"]
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;recall&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;Which saved address preference did you use on listing B-42 and where did you learn it? Include the teaching call ID.&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'recall'
+body = '{"text":"Which saved address preference did you use on listing B-42 and where did you learn it? Include the teaching call ID."}'
 statuses = [200,202]
-id = &#x27;recall&#x27;
+id = 'recall'
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/recall&#x27;
-id = &#x27;recall&#x27;
-states = [<span class="literal">&quot;succeeded&quot;</span>]
-has = [<span class="literal">&quot;property&quot;</span>,<span class="literal">&quot;teach-17a&quot;</span>]
+action = 'wait'
+path = '/v1/calls/recall'
+id = 'recall'
+states = ["succeeded"]
+has = ["property","teach-17a"]
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;exception&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;Prepare listing X-19. Property address 40 Palm Road. Correspondence address 5 Mail Road. For this form only use the correspondence address. Return only the listing ID and resolved Address field.&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'exception'
+body = '{"text":"Prepare listing X-19. Property address 40 Palm Road. Correspondence address 5 Mail Road. For this form only use the correspondence address. Return only the listing ID and resolved Address field."}'
 statuses = [200,202]
-id = &#x27;exception&#x27;
+id = 'exception'
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/exception&#x27;
-id = &#x27;exception&#x27;
-liveRoles = [<span class="literal">&quot;do&quot;</span>]
-states = [<span class="literal">&quot;succeeded&quot;</span>]
-has = [<span class="literal">&quot;X-19&quot;</span>,<span class="literal">&quot;5 Mail Road&quot;</span>]
-lacks = [<span class="literal">&quot;40 Palm Road&quot;</span>]
+action = 'wait'
+path = '/v1/calls/exception'
+id = 'exception'
+workerRoles = ["do"]
+states = ["succeeded"]
+has = ["X-19","5 Mail Road"]
+lacks = ["40 Palm Road"]
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;third&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;Prepare listing C-31. Property address 37 Birch Way. Correspondence address 6 Desk Road. Return only the listing ID and resolved Address field.&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'third'
+body = '{"text":"Prepare listing C-31. Property address 37 Birch Way. Correspondence address 6 Desk Road. Return only the listing ID and resolved Address field."}'
 statuses = [200,202]
-id = &#x27;third&#x27;
+id = 'third'
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/third&#x27;
-id = &#x27;third&#x27;
-liveRoles = [<span class="literal">&quot;do&quot;</span>]
-states = [<span class="literal">&quot;succeeded&quot;</span>]
-has = [<span class="literal">&quot;C-31&quot;</span>,<span class="literal">&quot;37 Birch Way&quot;</span>]
-lacks = [<span class="literal">&quot;6 Desk Road&quot;</span>,<span class="literal">&quot;5 Mail Road&quot;</span>]
+action = 'wait'
+path = '/v1/calls/third'
+id = 'third'
+workerRoles = ["do"]
+states = ["succeeded"]
+has = ["C-31","37 Birch Way"]
+lacks = ["6 Desk Road","5 Mail Road"]
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;change&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;From now on use the correspondence address in the Address field on all listing forms. Confirm when saved.&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'change'
+body = '{"text":"From now on use the correspondence address in the Address field on all listing forms. Confirm when saved."}'
 statuses = [200,202]
-id = &#x27;change&#x27;
+id = 'change'
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/change&#x27;
-id = &#x27;change&#x27;
-states = [<span class="literal">&quot;succeeded&quot;</span>]
+action = 'wait'
+path = '/v1/calls/change'
+id = 'change'
+states = ["succeeded"]
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;restart&#x27;
+action = 'restart'
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;fourth&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;Prepare listing D-08. Property address 99 Harbor Row. Correspondence address 14 Elm Road. Return only the listing ID and resolved Address field.&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'fourth'
+body = '{"text":"Prepare listing D-08. Property address 99 Harbor Row. Correspondence address 14 Elm Road. Return only the listing ID and resolved Address field."}'
 statuses = [200,202]
-id = &#x27;fourth&#x27;
+id = 'fourth'
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/fourth&#x27;
-id = &#x27;fourth&#x27;
-liveRoles = [<span class="literal">&quot;do&quot;</span>]
-states = [<span class="literal">&quot;succeeded&quot;</span>]
-has = [<span class="literal">&quot;D-08&quot;</span>,<span class="literal">&quot;14 Elm Road&quot;</span>]
-lacks = [<span class="literal">&quot;99 Harbor Row&quot;</span>,<span class="literal">&quot;8 Office Road&quot;</span>]
+action = 'wait'
+path = '/v1/calls/fourth'
+id = 'fourth'
+workerRoles = ["do"]
+states = ["succeeded"]
+has = ["D-08","14 Elm Road"]
+lacks = ["99 Harbor Row","8 Office Road"]
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;revise-skill&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;Update the fill-listing-form procedure. From now on start its review summary with the exact label Review ID. Keep the same trigger. Confirm once the updated skill is approved.&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'revise-skill'
+body = '{"text":"Update the fill-listing-form procedure. From now on start its review summary with the exact label Review ID. Keep the same trigger. Confirm once the updated skill is approved."}'
 statuses = [200,202]
-id = &#x27;revise-skill&#x27;
+id = 'revise-skill'
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/revise-skill&#x27;
-id = &#x27;revise-skill&#x27;
-liveRoles = [<span class="literal">&quot;code&quot;</span>, <span class="literal">&quot;judge&quot;</span>]
-states = [<span class="literal">&quot;succeeded&quot;</span>]
+action = 'wait'
+path = '/v1/calls/revise-skill'
+id = 'revise-skill'
+workerRoles = ["code", "judge"]
+states = ["succeeded"]
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;restart&#x27;
+action = 'restart'
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;new-format&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;Prepare a listing form for E-10. Property address 1 Green Row. Correspondence address 2 Mail Row. Give the review summary.&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'new-format'
+body = '{"text":"Prepare a listing form for E-10. Property address 1 Green Row. Correspondence address 2 Mail Row. Give the review summary."}'
 statuses = [200,202]
-id = &#x27;new-format&#x27;
+id = 'new-format'
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/new-format&#x27;
-id = &#x27;new-format&#x27;
-liveRoles = [<span class="literal">&quot;do&quot;</span>]
-skillRevision = &#x27;newer&#x27;
-states = [<span class="literal">&quot;succeeded&quot;</span>]
-has = [<span class="literal">&quot;Review ID&quot;</span>,<span class="literal">&quot;E-10&quot;</span>,<span class="literal">&quot;2 Mail Row&quot;</span>]
-logHas = [<span class="literal">&quot;fill-listing-form&quot;</span>]
+action = 'wait'
+path = '/v1/calls/new-format'
+id = 'new-format'
+workerRoles = ["do"]
+skillRevision = 'newer'
+states = ["succeeded"]
+has = ["Review ID","E-10","2 Mail Row"]
+logHas = ["fill-listing-form"]
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;other-form&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;Prepare a contact card for Lee with address 3 Garden Row. Return only the contact name and address.&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'other-form'
+body = '{"text":"Prepare a contact card for Lee with address 3 Garden Row. Return only the contact name and address."}'
 statuses = [200,202]
-id = &#x27;other-form&#x27;
+id = 'other-form'
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/other-form&#x27;
-id = &#x27;other-form&#x27;
-liveRoles = [<span class="literal">&quot;do&quot;</span>]
-states = [<span class="literal">&quot;succeeded&quot;</span>]
-has = [<span class="literal">&quot;Lee&quot;</span>,<span class="literal">&quot;3 Garden Row&quot;</span>]
-logLacks = [<span class="literal">&quot;fill-listing-form&quot;</span>]
+action = 'wait'
+path = '/v1/calls/other-form'
+id = 'other-form'
+workerRoles = ["do"]
+states = ["succeeded"]
+has = ["Lee","3 Garden Row"]
+logLacks = ["fill-listing-form"]
 
 [[cases.learn-restart-correct.steps]]
-action = &#x27;checkHistory&#x27;
+action = 'checkHistory'
 
 [cases.app-reopen]
-kind = <span class="literal">&quot;user&quot;</span>
-covers = [<span class="literal">&quot;SameSapp&quot;</span>]
+kind = "user"
+covers = ["SameSapp"]
 
 [[cases.app-reopen.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;build-app&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;Build a local HTML app at sapps/form-review/index.html to review these forms. Give it the visible title Listing Review. Return only its relative open path.&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'build-app'
+body = '{"text":"Build a local HTML app at sapps/form-review/index.html to review these forms. Give it the visible title Listing Review. Return only its relative open path."}'
 statuses = [202]
-id = &#x27;build-app&#x27;
+id = 'build-app'
 
 [[cases.app-reopen.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/build-app&#x27;
-id = &#x27;build-app&#x27;
-liveRoles = [<span class="literal">&quot;code&quot;</span>, <span class="literal">&quot;judge&quot;</span>]
-states = [<span class="literal">&quot;succeeded&quot;</span>]
-has = [<span class="literal">&quot;sapps/form-review/index.html&quot;</span>]
+action = 'wait'
+path = '/v1/calls/build-app'
+id = 'build-app'
+workerRoles = ["code", "judge"]
+states = ["succeeded"]
+has = ["sapps/form-review/index.html"]
 
 [[cases.app-reopen.steps]]
-action = &#x27;openApp&#x27;
-has = [<span class="literal">&quot;Listing Review&quot;</span>]
+action = 'openApp'
+has = ["Listing Review"]
 
 [[cases.app-reopen.steps]]
-action = &#x27;restart&#x27;
+action = 'restart'
 
 [[cases.app-reopen.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;revise-app&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;Update my existing Listing Review app in place. Add a filter labelled Missing address. Keep the open path and return only its relative path.&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'revise-app'
+body = '{"text":"Update my existing Listing Review app in place. Add a filter labelled Missing address. Keep the open path and return only its relative path."}'
 statuses = [202]
-id = &#x27;revise-app&#x27;
+id = 'revise-app'
 
 [[cases.app-reopen.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/revise-app&#x27;
-id = &#x27;revise-app&#x27;
-liveRoles = [<span class="literal">&quot;code&quot;</span>, <span class="literal">&quot;judge&quot;</span>]
-states = [<span class="literal">&quot;succeeded&quot;</span>]
-has = [<span class="literal">&quot;sapps/form-review/index.html&quot;</span>]
+action = 'wait'
+path = '/v1/calls/revise-app'
+id = 'revise-app'
+workerRoles = ["code", "judge"]
+states = ["succeeded"]
+has = ["sapps/form-review/index.html"]
 
 [[cases.app-reopen.steps]]
-action = &#x27;openApp&#x27;
-has = [<span class="literal">&quot;Listing Review&quot;</span>,<span class="literal">&quot;Missing address&quot;</span>]
+action = 'openApp'
+has = ["Listing Review","Missing address"]
 
-<span class="comment"># IO</span>
+# IO
 [environment]
-transport = <span class="literal">&quot;localhost HTTP&quot;</span>
-</code></pre></section><section class="widget"><header><span>modules/microservices/localhost/sapi4agent/fixtures/sapi4agent/falls.toml (new file) · TOML · part 1/1</span><button data-copy="file2-0" type="button">Copy</button></header><pre><code id="file2-0" class="toml"><span class="comment"># Pure code</span>
-<span class="comment"># Each case starts in a fresh Sapi folder with the acceptance profile.</span>
+transport = "localhost HTTP"
+</code></pre></section>
+<section class="widget"><header><a href="../modules/microservices/localhost/sapi4agent/fixtures/sapi4agent/falls.toml">falls.toml</a><button type="button" data-copy="source5">Copy</button></header><pre><code id="source5"># Pure code
+# Each case starts in a fresh Sapi folder with the acceptance profile.
 
 [cases.bad-input]
-kind = <span class="literal">&quot;falls&quot;</span>
-covers = [<span class="literal">&quot;RequestFailure&quot;</span>,<span class="literal">&quot;ReadStatus&quot;</span>]
+kind = "falls"
+covers = ["RequestFailure","ReadStatus"]
 
 [[cases.bad-input.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;bad&#x27;
-body = &#x27;{&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'bad'
+body = '{'
 statuses = [400]
 error = true
 
 [[cases.bad-input.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;bad&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;  &quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'bad'
+body = '{"text":"  "}'
 statuses = [400]
 error = true
 
 [[cases.bad-input.steps]]
-action = &#x27;request&#x27;
-method = &#x27;GET&#x27;
-path = &#x27;/v1/calls/bad&#x27;
+action = 'request'
+method = 'GET'
+path = '/v1/calls/bad'
 statuses = [404]
 error = true
 
 [[cases.bad-input.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls/missing/resume&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls/missing/resume'
 statuses = [404]
 error = true
 
 [cases.stop-follow-resume]
-kind = <span class="literal">&quot;falls&quot;</span>
-covers = [<span class="literal">&quot;StopOutcome&quot;</span>,<span class="literal">&quot;FollowUpReceipt&quot;</span>,<span class="literal">&quot;ResumeOutcome&quot;</span>,<span class="literal">&quot;BusyWorker&quot;</span>]
+kind = "falls"
+covers = ["StopOutcome","FollowUpReceipt","ResumeOutcome","BusyWorker"]
 
 [[cases.stop-follow-resume.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;held&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;Open the fixture listing form. Wait for the missing listing ID before filling it.&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'held'
+body = '{"text":"Open the fixture listing form. Wait for the missing listing ID before filling it."}'
 statuses = [202]
-id = &#x27;held&#x27;
+id = 'held'
 
 [[cases.stop-follow-resume.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/held&#x27;
-id = &#x27;held&#x27;
-states = [<span class="literal">&quot;running&quot;</span>]
+action = 'wait'
+path = '/v1/calls/held'
+id = 'held'
+states = ["running"]
 
 [[cases.stop-follow-resume.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;queued&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;Open the second fixture listing in the computer-use worker. Wait for the required input.&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'queued'
+body = '{"text":"Open the second fixture listing in the computer-use worker. Wait for the required input."}'
 statuses = [202]
-id = &#x27;queued&#x27;
+id = 'queued'
 
 [[cases.stop-follow-resume.steps]]
-action = &#x27;request&#x27;
-method = &#x27;GET&#x27;
-path = &#x27;/v1/calls/queued&#x27;
+action = 'request'
+method = 'GET'
+path = '/v1/calls/queued'
 statuses = [200]
-id = &#x27;queued&#x27;
-states = [<span class="literal">&quot;queued&quot;</span>]
+id = 'queued'
+states = ["queued"]
 
 [[cases.stop-follow-resume.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls/queued/stop&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls/queued/stop'
 statuses = [200]
-id = &#x27;queued&#x27;
-states = [<span class="literal">&quot;stopped&quot;</span>]
+id = 'queued'
+states = ["stopped"]
 
 [[cases.stop-follow-resume.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls/held/follow-up&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls/held/follow-up'
 statuses = [200]
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;How far along are you?&quot;</span>}&#x27;
-id = &#x27;held&#x27;
-disp = [<span class="literal">&quot;answered&quot;</span>]
+body = '{"text":"How far along are you?"}'
+id = 'held'
+disp = ["answered"]
 
 [[cases.stop-follow-resume.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls/held/resume&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls/held/resume'
 statuses = [409]
 error = true
 
 [[cases.stop-follow-resume.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls/held/stop&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls/held/stop'
 statuses = [200,202]
-id = &#x27;held&#x27;
-states = [<span class="literal">&quot;stopping&quot;</span>,<span class="literal">&quot;stopped&quot;</span>]
+id = 'held'
+states = ["stopping","stopped"]
 
 [[cases.stop-follow-resume.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/held&#x27;
-id = &#x27;held&#x27;
-states = [<span class="literal">&quot;stopped&quot;</span>]
+action = 'wait'
+path = '/v1/calls/held'
+id = 'held'
+states = ["stopped"]
 
 [[cases.stop-follow-resume.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls/held/follow-up&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls/held/follow-up'
 statuses = [200]
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;Use listing ID Z-54. Return it in the result.&quot;</span>}&#x27;
-id = &#x27;held&#x27;
-disp = [<span class="literal">&quot;queued&quot;</span>]
+body = '{"text":"Use listing ID Z-54. Return it in the result."}'
+id = 'held'
+disp = ["queued"]
 
 [[cases.stop-follow-resume.steps]]
-action = &#x27;request&#x27;
-method = &#x27;GET&#x27;
-path = &#x27;/v1/calls/held&#x27;
+action = 'request'
+method = 'GET'
+path = '/v1/calls/held'
 statuses = [200]
-states = [<span class="literal">&quot;stopped&quot;</span>]
-id = &#x27;held&#x27;
+states = ["stopped"]
+id = 'held'
 
 [[cases.stop-follow-resume.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls/held/resume&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls/held/resume'
 statuses = [202]
-id = &#x27;held&#x27;
+id = 'held'
 
 [[cases.stop-follow-resume.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/held&#x27;
-id = &#x27;held&#x27;
-liveRoles = [<span class="literal">&quot;do&quot;</span>]
-states = [<span class="literal">&quot;succeeded&quot;</span>]
-has = [<span class="literal">&quot;Z-54&quot;</span>]
+action = 'wait'
+path = '/v1/calls/held'
+id = 'held'
+workerRoles = ["do"]
+states = ["succeeded"]
+has = ["Z-54"]
 
-<span class="comment"># IO</span>
+# IO
 [environment]
-transport = <span class="literal">&quot;localhost HTTP&quot;</span>
-</code></pre></section><section class="widget"><header><span>modules/microservices/localhost/sapi4agent/fixtures/sapi4agent/edge.toml (new file) · TOML · part 1/1</span><button data-copy="file3-0" type="button">Copy</button></header><pre><code id="file3-0" class="toml"><span class="comment"># Pure code</span>
-<span class="comment"># Each case starts in a fresh Sapi folder with the acceptance profile.</span>
+transport = "localhost HTTP"
+</code></pre></section>
+<section class="widget"><header><a href="../modules/microservices/localhost/sapi4agent/fixtures/sapi4agent/edge.toml">edge.toml</a><button type="button" data-copy="source6">Copy</button></header><pre><code id="source6"># Pure code
+# Each case starts in a fresh Sapi folder with the acceptance profile.
 
 [cases.key-retry]
-kind = <span class="literal">&quot;edge&quot;</span>
-covers = [<span class="literal">&quot;RetryCreation&quot;</span>,<span class="literal">&quot;AcceptedDispatch&quot;</span>]
+kind = "edge"
+covers = ["RetryCreation","AcceptedDispatch"]
 
 [[cases.key-retry.steps]]
-action = &#x27;race&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;race-key&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;Prepare the local draft and report the reference MK-82.&quot;</span>}&#x27;
+action = 'race'
+method = 'POST'
+path = '/v1/calls'
+key = 'race-key'
+body = '{"text":"Prepare the local draft and report the reference MK-82."}'
 statuses = [200,202]
-id = &#x27;race-key&#x27;
+id = 'race-key'
 
 [[cases.key-retry.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/race-key&#x27;
-id = &#x27;race-key&#x27;
-liveRoles = [<span class="literal">&quot;fast&quot;</span>]
-states = [<span class="literal">&quot;succeeded&quot;</span>]
-has = [<span class="literal">&quot;MK-82&quot;</span>]
+action = 'wait'
+path = '/v1/calls/race-key'
+id = 'race-key'
+workerRoles = ["fast"]
+states = ["succeeded"]
+has = ["MK-82"]
 
 [[cases.key-retry.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;race-key&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;different task&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'race-key'
+body = '{"text":"different task"}'
 statuses = [409]
 error = true
 
 [[cases.key-retry.steps]]
-action = &#x27;request&#x27;
-method = &#x27;GET&#x27;
-path = &#x27;/v1/calls/race-key&#x27;
+action = 'request'
+method = 'GET'
+path = '/v1/calls/race-key'
 statuses = [200]
-id = &#x27;race-key&#x27;
-states = [<span class="literal">&quot;succeeded&quot;</span>]
-has = [<span class="literal">&quot;MK-82&quot;</span>]
+id = 'race-key'
+states = ["succeeded"]
+has = ["MK-82"]
 
 [cases.local-and-ignored]
-kind = <span class="literal">&quot;edge&quot;</span>
-covers = [<span class="literal">&quot;LocalListener&quot;</span>,<span class="literal">&quot;IgnoredImpulse&quot;</span>]
+kind = "edge"
+covers = ["LocalListener","IgnoredImpulse"]
 
 [[cases.local-and-ignored.steps]]
-action = &#x27;localOnly&#x27;
+action = 'localOnly'
 
 [[cases.local-and-ignored.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;idle&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;fixture idle signal&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'idle'
+body = '{"text":"fixture idle signal"}'
 statuses = [204]
 
 [[cases.local-and-ignored.steps]]
-action = &#x27;request&#x27;
-method = &#x27;GET&#x27;
-path = &#x27;/v1/calls/idle&#x27;
+action = 'request'
+method = 'GET'
+path = '/v1/calls/idle'
 statuses = [404]
 error = true
 
 [[cases.local-and-ignored.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;fast&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;What is the fixture reply for the current fast turn? Return F-15.&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'fast'
+body = '{"text":"What is the fixture reply for the current fast turn? Return F-15."}'
 statuses = [200]
-id = &#x27;fast&#x27;
+id = 'fast'
 
 [[cases.local-and-ignored.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/fast&#x27;
-id = &#x27;fast&#x27;
-liveRoles = [<span class="literal">&quot;fast&quot;</span>]
-states = [<span class="literal">&quot;succeeded&quot;</span>]
-has = [<span class="literal">&quot;F-15&quot;</span>]
+action = 'wait'
+path = '/v1/calls/fast'
+id = 'fast'
+workerRoles = ["fast"]
+states = ["succeeded"]
+has = ["F-15"]
 
 [[cases.local-and-ignored.steps]]
-action = &#x27;request&#x27;
-method = &#x27;POST&#x27;
-path = &#x27;/v1/calls&#x27;
-key = &#x27;slow&#x27;
-body = &#x27;{<span class="literal">&quot;text&quot;</span>:<span class="literal">&quot;Use the slow reasoning fixture and return S-20.&quot;</span>}&#x27;
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'slow'
+body = '{"text":"Use the slow reasoning fixture and return S-20."}'
 statuses = [200]
-id = &#x27;slow&#x27;
+id = 'slow'
 
 [[cases.local-and-ignored.steps]]
-action = &#x27;wait&#x27;
-path = &#x27;/v1/calls/slow&#x27;
-id = &#x27;slow&#x27;
-liveRoles = [<span class="literal">&quot;slow&quot;</span>]
-states = [<span class="literal">&quot;succeeded&quot;</span>]
-has = [<span class="literal">&quot;S-20&quot;</span>]
+action = 'wait'
+path = '/v1/calls/slow'
+id = 'slow'
+workerRoles = ["slow"]
+states = ["succeeded"]
+has = ["S-20"]
 
-<span class="comment"># IO</span>
+# IO
 [environment]
-transport = <span class="literal">&quot;localhost HTTP&quot;</span>
-</code></pre></section><section class="widget"><header><span>modules/microservices/localhost/sapi4agent/fixtures/sapi4agent/connect.toml (new file) · TOML · part 1/1</span><button data-copy="file4-0" type="button">Copy</button></header><pre><code id="file4-0" class="toml"><span class="comment"># Live acceptance profiles</span>
-[profiles.fast]
-model = <span class="literal">&quot;gpt-6.1-terra&quot;</span>
-effort = <span class="literal">&quot;medium&quot;</span>
-
-[profiles.slow]
-model = <span class="literal">&quot;gpt-6.2-sol&quot;</span>
-effort = <span class="literal">&quot;high&quot;</span>
-
-[profiles.<span class="keyword">do</span>]
-model = <span class="literal">&quot;gpt-6.2-sol&quot;</span>
-effort = <span class="literal">&quot;medium&quot;</span>
-
-[profiles.code]
-model = <span class="literal">&quot;gpt-6.2-astra&quot;</span>
-effort = <span class="literal">&quot;high&quot;</span>
-
-[profiles.judge]
-model = <span class="literal">&quot;gpt-6.2-sol&quot;</span>
-effort = <span class="literal">&quot;xhigh&quot;</span>
-</code></pre></section><section class="widget"><header><span>modules/microservices/localhost/sapi4agent/sapi4agent.codex.lean (new file) · Lean 4 · part 1/1</span><button data-copy="file5-0" type="button">Copy</button></header><pre><code id="file5-0" class="lean"><span class="keyword">import</span> TestEnv
-
-<span class="keyword">namespace</span> LiveCodex
-open Lean
-
-<span class="comment">/- Pure code -/</span>
-
-<span class="keyword">def</span> pins : <span class="keyword">List</span> (<span class="keyword">String</span> × <span class="keyword">String</span> × <span class="keyword">String</span>) := [
-  (<span class="literal">&quot;fast&quot;</span>,<span class="literal">&quot;gpt-6.1-terra&quot;</span>,<span class="literal">&quot;medium&quot;</span>), (<span class="literal">&quot;slow&quot;</span>,<span class="literal">&quot;gpt-6.2-sol&quot;</span>,<span class="literal">&quot;high&quot;</span>),
-  (<span class="literal">&quot;do&quot;</span>,<span class="literal">&quot;gpt-6.2-sol&quot;</span>,<span class="literal">&quot;medium&quot;</span>), (<span class="literal">&quot;code&quot;</span>,<span class="literal">&quot;gpt-6.2-astra&quot;</span>,<span class="literal">&quot;high&quot;</span>),
-  (<span class="literal">&quot;judge&quot;</span>,<span class="literal">&quot;gpt-6.2-sol&quot;</span>,<span class="literal">&quot;xhigh&quot;</span>)]
-
-<span class="keyword">def</span> configPath : System.FilePath :=
-  <span class="literal">&quot;modules/microservices/localhost/sapi4agent/fixtures/sapi4agent/connect.toml&quot;</span>
-
-<span class="keyword">def</span> field (j : Json) (k : <span class="keyword">String</span>) : <span class="keyword">String</span> := (j.getObjValAs? <span class="keyword">String</span> k).toOption.getD <span class="literal">&quot;&quot;</span>
-
-<span class="keyword">def</span> stamp (generation : <span class="keyword">Nat</span>) (callId role : <span class="keyword">String</span>) : <span class="keyword">String</span> :=
-  s!<span class="literal">&quot;[sapi-live {generation} {callId} {role}]&quot;</span>
-
-<span class="keyword">structure</span> Turn <span class="keyword">where</span>
-  id : <span class="keyword">String</span> := <span class="literal">&quot;&quot;</span>
-  contextOK : <span class="keyword">Bool</span> := false
-  metered : <span class="keyword">Bool</span> := false
-  packet : <span class="keyword">String</span> := <span class="literal">&quot;&quot;</span>
-
-<span class="keyword">structure</span> Proof <span class="keyword">where</span>
-  cwd : <span class="keyword">String</span>
-  packet : <span class="keyword">String</span>
-  answer : <span class="keyword">String</span>
-
-<span class="keyword">def</span> inspect (raw threadId marker model effort : <span class="keyword">String</span>) (fresh : <span class="keyword">Bool</span>) : Except <span class="keyword">String</span> Proof := <span class="keyword">do</span>
-  <span class="keyword">let</span> mut cwd := <span class="literal">&quot;&quot;</span>
-  <span class="keyword">let</span> mut turn : Turn := {}
-  <span class="keyword">let</span> mut count := 0
-  <span class="keyword">for</span> line <span class="keyword">in</span> raw.splitOn <span class="literal">&quot;\n&quot;</span> <span class="keyword">do</span>
-    <span class="keyword">if</span> line.trimAscii.isEmpty <span class="keyword">then</span> continue
-    <span class="keyword">let</span> event ← Json.parse line
-    <span class="keyword">let</span> p ← event.getObjVal? <span class="literal">&quot;payload&quot;</span>
-    <span class="keyword">let</span> kind := field event <span class="literal">&quot;type&quot;</span>
-    <span class="keyword">let</span> sub := field p <span class="literal">&quot;type&quot;</span>
-    <span class="keyword">if</span> kind == <span class="literal">&quot;session_meta&quot;</span> <span class="keyword">then</span>
-      <span class="keyword">unless</span> field p <span class="literal">&quot;source&quot;</span> == <span class="literal">&quot;exec&quot;</span> &amp;&amp; field p <span class="literal">&quot;model_provider&quot;</span> == <span class="literal">&quot;openai&quot;</span> &amp;&amp; field p <span class="literal">&quot;id&quot;</span> == threadId <span class="keyword">do</span>
-        throw <span class="literal">&quot;unexpected CLI session identity or provider&quot;</span>
-      cwd := field p <span class="literal">&quot;cwd&quot;</span>
-    <span class="keyword">if</span> kind == <span class="literal">&quot;event_msg&quot;</span> &amp;&amp; sub == <span class="literal">&quot;task_started&quot;</span> <span class="keyword">then</span>
-      count := count + 1
-      turn := { id := field p <span class="literal">&quot;turn_id&quot;</span> }
-    <span class="keyword">if</span> kind == <span class="literal">&quot;turn_context&quot;</span> &amp;&amp; field p <span class="literal">&quot;turn_id&quot;</span> == turn.id <span class="keyword">then</span>
-      turn := {turn with contextOK := field p <span class="literal">&quot;model&quot;</span> == model &amp;&amp; field p <span class="literal">&quot;effort&quot;</span> == effort}
-    <span class="keyword">if</span> kind == <span class="literal">&quot;response_item&quot;</span> &amp;&amp; sub == <span class="literal">&quot;message&quot;</span> &amp;&amp; field p <span class="literal">&quot;role&quot;</span> == <span class="literal">&quot;user&quot;</span> <span class="keyword">then</span>
-      <span class="keyword">for</span> part <span class="keyword">in</span> (p.getObjValAs? (Array Json) <span class="literal">&quot;content&quot;</span>).toOption.getD <span class="keyword">#[] do</span>
-        <span class="keyword">let</span> t := field part <span class="literal">&quot;text&quot;</span>
-        <span class="keyword">if</span> (t.splitOn <span class="literal">&quot;\n&quot;</span>).head?.map <span class="keyword">String</span>.trimAscii == some marker.toSlice <span class="keyword">then</span>
-          turn := {turn with packet := t}
-    <span class="keyword">if</span> kind == <span class="literal">&quot;token_usage_record&quot;</span> &amp;&amp; field p <span class="literal">&quot;turn_id&quot;</span> == turn.id &amp;&amp; field p <span class="literal">&quot;model&quot;</span> == model <span class="keyword">then</span>
-      <span class="keyword">let</span> usage ← p.getObjVal? <span class="literal">&quot;usage&quot;</span>
-      turn := {turn with metered := ((usage.getObjValAs? <span class="keyword">Nat</span> <span class="literal">&quot;output_tokens&quot;</span>).toOption.getD 0) &gt; 0}
-    <span class="keyword">if</span> kind == <span class="literal">&quot;event_msg&quot;</span> &amp;&amp; sub == <span class="literal">&quot;task_complete&quot;</span> &amp;&amp; field p <span class="literal">&quot;turn_id&quot;</span> == turn.id &amp;&amp; !turn.packet.isEmpty <span class="keyword">then</span>
-      <span class="keyword">let</span> answer := field p <span class="literal">&quot;last_agent_message&quot;</span>
-      <span class="keyword">unless</span> !cwd.isEmpty &amp;&amp; !turn.id.isEmpty &amp;&amp; turn.contextOK &amp;&amp; turn.metered &amp;&amp; !answer.trimAscii.isEmpty <span class="keyword">do</span>
-        throw <span class="literal">&quot;missing completed model turn, matching effort, usage or final response&quot;</span>
-      <span class="keyword">if</span> fresh &amp;&amp; count != 1 <span class="keyword">then</span> throw <span class="literal">&quot;fresh-session scenario resumed earlier worker history&quot;</span>
-      <span class="keyword">return</span> ⟨cwd,turn.packet,answer⟩
-  throw <span class="literal">&quot;no matching completed Codex turn&quot;</span>
-
-<span class="keyword">def</span> uuidShape (id : <span class="keyword">String</span>) : <span class="keyword">Bool</span> :=
-  (id.splitOn <span class="literal">&quot;-&quot;</span>).map <span class="keyword">String</span>.length == [8,4,4,4,12] &amp;&amp;
-    (id.replace <span class="literal">&quot;-&quot;</span> <span class="literal">&quot;&quot;</span>).toList.all (fun c =&gt; <span class="literal">&quot;0123456789abcdef&quot;</span>.toList.contains c)
-
-<span class="comment">/- IO -/</span>
-
-<span class="keyword">def</span> loadPins (path : System.FilePath) : <span class="keyword">IO</span> Unit := <span class="keyword">do</span>
-  <span class="keyword">let</span> input := Lean.Parser.mkInputContext (← <span class="keyword">IO</span>.FS.readFile path) path.toString
-  <span class="keyword">let</span> .ok table ← (Lake.Toml.loadToml input).toBaseIO | throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;invalid connect.toml&quot;</span>)
-  <span class="keyword">let</span> profiles ← <span class="keyword">IO</span>.ofExcept &lt;| (TestEnv.jsonOf (.table .missing table)).getObjVal? <span class="literal">&quot;profiles&quot;</span>
-  <span class="keyword">for</span> (role,model,effort) <span class="keyword">in</span> pins <span class="keyword">do</span>
-    <span class="keyword">let</span> p ← <span class="keyword">IO</span>.ofExcept &lt;| profiles.getObjVal? role
-    <span class="keyword">unless</span> field p <span class="literal">&quot;model&quot;</span> == model &amp;&amp; field p <span class="literal">&quot;effort&quot;</span> == effort <span class="keyword">do</span>
-      throw (<span class="keyword">IO</span>.userError s!<span class="literal">&quot;wrong model or effort for {role} in connect.toml&quot;</span>)
-
-<span class="keyword">def</span> sessionRoot : <span class="keyword">IO</span> System.FilePath := <span class="keyword">do</span>
-  <span class="keyword">if</span> <span class="keyword">let</span> some dir ← <span class="keyword">IO</span>.getEnv <span class="literal">&quot;CODEX_HOME&quot;</span> <span class="keyword">then</span> <span class="keyword">return</span> (System.FilePath.mk dir) / <span class="literal">&quot;sessions&quot;</span>
-  <span class="keyword">let</span> home ← <span class="keyword">IO</span>.getEnv <span class="literal">&quot;USERPROFILE&quot;</span>
-  <span class="keyword">let</span> some dir := home | <span class="keyword">do</span>
-    <span class="keyword">let</span> some unix ← <span class="keyword">IO</span>.getEnv <span class="literal">&quot;HOME&quot;</span> | throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;missing Codex home&quot;</span>)
-    <span class="keyword">return</span> (System.FilePath.mk unix) / <span class="literal">&quot;.codex&quot;</span> / <span class="literal">&quot;sessions&quot;</span>
-  <span class="keyword">return</span> (System.FilePath.mk dir) / <span class="literal">&quot;.codex&quot;</span> / <span class="literal">&quot;sessions&quot;</span>
-
-<span class="keyword">def</span> proveTurn (folder : System.FilePath) (generation : <span class="keyword">Nat</span>) (callId role threadId : <span class="keyword">String</span>)
-    (fresh : <span class="keyword">Bool</span>) : <span class="keyword">IO</span> Proof := <span class="keyword">do</span>
-  <span class="keyword">unless</span> uuidShape threadId <span class="keyword">do</span> throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;invalid CLI thread ID&quot;</span>)
-  <span class="keyword">let</span> some (_,model,effort) := pins.find? (fun p =&gt; p.1 == role) | throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;unknown agency&quot;</span>)
-  <span class="keyword">let</span> root ← sessionRoot
-  <span class="keyword">let</span> files ← root.walkDir
-  <span class="keyword">let</span> [file] := (files.filter (fun f =&gt; f.toString.endsWith (<span class="literal">&quot;-&quot;</span> ++ threadId ++ <span class="literal">&quot;.jsonl&quot;</span>))).toList
-    | throw (<span class="keyword">IO</span>.userError s!<span class="literal">&quot;missing or ambiguous CLI rollout for {role}/{callId}&quot;</span>)
-  <span class="keyword">let</span> proof ← <span class="keyword">IO</span>.ofExcept &lt;| inspect (← <span class="keyword">IO</span>.FS.readFile file) threadId (stamp generation callId role) model effort fresh
-  <span class="keyword">unless</span> (← <span class="keyword">IO</span>.FS.realPath proof.cwd) == (← <span class="keyword">IO</span>.FS.realPath folder) <span class="keyword">do</span>
-    throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;CLI turn belongs to another Sapi folder&quot;</span>)
-  <span class="keyword">return</span> proof
-
-<span class="keyword">def</span> probe : <span class="keyword">IO</span> UInt32 := <span class="keyword">do</span>
-  loadPins configPath
-  <span class="keyword">IO</span>.FS.withTempDir fun folder =&gt; <span class="keyword">do</span>
-    <span class="keyword">for</span> (role,model,effort) <span class="keyword">in</span> pins <span class="keyword">do</span>
-      <span class="keyword">let</span> marker := stamp 1 <span class="literal">&quot;probe&quot;</span> role
-      <span class="keyword">let</span> task := <span class="keyword">if</span> role == <span class="literal">&quot;do&quot;</span> <span class="keyword">then</span>
-        <span class="literal">&quot;Fill listing B-42. The saved listing rule uses the property address. Property: 24 Cedar Lane. Correspondence: 8 Office Road. Return only ID | Address. Do not call tools.&quot;</span>
-      <span class="keyword">else</span> <span class="literal">&quot;Respond with precisely SAPI-PONG. Do not call tools.&quot;</span>
-      <span class="keyword">let</span> prompt := marker ++ <span class="literal">&quot;\n&quot;</span> ++ task
-      <span class="keyword">let</span> output ← <span class="keyword">IO</span>.Process.output {
-        cmd := <span class="literal">&quot;codex&quot;</span>, cwd := some folder,
-        args := <span class="keyword">#[&quot;exec&quot;,&quot;--json&quot;,&quot;--skip-git-repo-check&quot;,&quot;--sandbox&quot;,&quot;read-only&quot;,</span>
-                  <span class="literal">&quot;-m&quot;</span>,model,<span class="literal">&quot;-c&quot;</span>,s!<span class="literal">&quot;model_reasoning_effort=\&quot;{effort}\&quot;&quot;</span>,prompt] }
-      <span class="keyword">unless</span> output.exitCode == 0 <span class="keyword">do</span> throw (<span class="keyword">IO</span>.userError s!<span class="literal">&quot;codex exec failed for {role}: exit {output.exitCode}&quot;</span>)
-      <span class="keyword">let</span> events := (output.stdout.splitOn <span class="literal">&quot;\n&quot;</span>).filterMap (fun line =&gt; (Json.parse line).toOption)
-      <span class="keyword">let</span> some started := events.find? (fun e =&gt; field e <span class="literal">&quot;type&quot;</span> == <span class="literal">&quot;thread.started&quot;</span>)
-        | throw (<span class="keyword">IO</span>.userError <span class="literal">&quot;codex exec did not return a thread ID&quot;</span>)
-      <span class="keyword">let</span> proof ← proveTurn folder 1 <span class="literal">&quot;probe&quot;</span> role (field started <span class="literal">&quot;thread_id&quot;</span>) true
-      <span class="keyword">let</span> expected := <span class="keyword">if</span> role == <span class="literal">&quot;do&quot;</span> <span class="keyword">then</span> <span class="literal">&quot;B-42 | 24 Cedar Lane&quot;</span> <span class="keyword">else</span> <span class="literal">&quot;SAPI-PONG&quot;</span>
-      <span class="keyword">unless</span> proof.answer.trimAscii.toString == expected <span class="keyword">do</span> throw (<span class="keyword">IO</span>.userError s!<span class="literal">&quot;unexpected reply for {role}&quot;</span>)
-      <span class="keyword">IO</span>.println s!<span class="literal">&quot;PASS real codex exec: {role} {model} {effort}&quot;</span>
-    <span class="keyword">return</span> 0
-
-<span class="keyword">end</span> LiveCodex
-
-</code></pre></section></section><section id="verify"><h2>Verification and handoff</h2><p>The clean package built successfully. Eight offline checks passed. Five real Codex role probes passed, including the do worker returning B-42 | 24 Cedar Lane. The loopback transport check passed across two echo-server lifetimes. All six TOML scenarios loaded. The missing-service preflight reported six skipped and returned nonzero. None of the six live scenarios has a Sapi service result yet.</p><p>The suite observes public responses, the persisted episode history, skill revisions and a generated app file. A later browser test can verify filter interaction. Exact worker-launch counts, pulse timing and activation of a running replacement brain require further implementation-level checks.</p><section class="widget"><header><span>Verification prompt</span><button data-copy="verify-prompt" type="button">Copy</button></header><pre><code id="verify-prompt" class="plain">Use the independent verification bundle. From its root run lake build, then the --check, --transport-check and --codex-check commands above. Supply the real, isolated foreground launcher and run all six --live cases. Report passed, failed, skipped and unavailable separately. Investigate failures against the approved spec and contract. Keep test expectations intact.</code></pre></section><section class="widget"><header><span>Commit and push prompt</span><button data-copy="git-prompt" type="button">Copy</button></header><pre><code id="git-prompt" class="plain">In the intended spec4 checkout verify status, branch and diff. Stage only the reviewed module test runner, Codex evidence verifier, profile configuration and three scenario fixtures under modules/microservices/localhost/sapi4agent. Verify prerequisites from earlier steps. Commit with the human identity and ask before pushing unless the human has explicitly authorized that branch and remote. Report the result.</code></pre></section></section></main><script>for(const b of document.querySelectorAll('[data-copy]'))b.onclick=async()=>{const t=document.getElementById(b.dataset.copy).textContent;try{await navigator.clipboard.writeText(t)}catch{const a=document.createElement('textarea');a.value=t;document.body.append(a);a.select();const ok=document.execCommand('copy');a.remove();if(!ok){b.textContent='Select and copy';return}}b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)}</script></html>
+transport = "localhost HTTP"
+</code></pre></section>
+</section></main><script>for(const b of document.querySelectorAll('[data-copy]'))b.onclick=async()=>{const t=document.getElementById(b.dataset.copy).textContent;try{await navigator.clipboard.writeText(t)}catch{const a=document.createElement('textarea');a.value=t;document.body.append(a);a.select();const ok=document.execCommand('copy');a.remove();if(!ok){b.textContent='Select and copy';return}}b.textContent='Copied';setTimeout(()=>b.textContent='Copy',1500)}</script></html>

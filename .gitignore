@@ -3,4 +3,3 @@ dist-newstyle/
 *.exe
 *.hi
 *.o
-__pycache__/

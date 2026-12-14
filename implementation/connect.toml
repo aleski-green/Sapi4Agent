@@ -1,0 +1,51 @@
+# Production adapter. The service launches argv directly and reads JSON Lines.
+port = 8170
+executable = "codex"
+executableEnv = "SAPI_CODEX"
+
+[harness]
+newArgs = ["{newArgs}", "--json", "--skip-git-repo-check", "-m", "{model}", "-c", "model_reasoning_effort=\"{effort}\"", "{flags}", "-"]
+resumeArgs = ["{resumeArgs}", "--json", "--skip-git-repo-check", "-m", "{model}", "-c", "model_reasoning_effort=\"{effort}\"", "{flags}", "{session}", "-"]
+typePath = "type"
+sessionEvent = "thread.started"
+sessionPath = "thread_id"
+progressEvent = "item.started"
+progressPath = "item.type"
+replyEvent = "item.completed"
+replyKindPath = "item.type"
+replyKind = "agent_message"
+replyPath = "item.text"
+
+[defaults]
+newArgs = ["exec"]
+resumeArgs = ["exec", "resume"]
+
+[modes]
+read-only = ["-c", "sandbox_mode=\"read-only\""]
+workspace-write = ["-c", "sandbox_mode=\"workspace-write\""]
+yolo = ["--dangerously-bypass-approvals-and-sandbox"]
+
+[profiles.fast]
+model = "gpt-6.1-terra"
+effort = "medium"
+mode = "read-only"
+
+[profiles.slow]
+model = "gpt-6.2-sol"
+effort = "high"
+mode = "read-only"
+
+[profiles.do]
+model = "gpt-6.2-sol"
+effort = "medium"
+mode = "workspace-write"
+
+[profiles.code]
+model = "gpt-6.2-astra"
+effort = "high"
+mode = "read-only"
+
+[profiles.judge]
+model = "gpt-6.2-sol"
+effort = "xhigh"
+mode = "read-only"
