@@ -1,0 +1,20 @@
+# Live acceptance profiles
+[profiles.fast]
+model = "gpt-6.1-terra"
+effort = "medium"
+
+[profiles.slow]
+model = "gpt-6.2-sol"
+effort = "high"
+
+[profiles.do]
+model = "gpt-6.2-sol"
+effort = "medium"
+
+[profiles.code]
+model = "gpt-6.2-astra"
+effort = "high"
+
+[profiles.judge]
+model = "gpt-6.2-sol"
+effort = "xhigh"

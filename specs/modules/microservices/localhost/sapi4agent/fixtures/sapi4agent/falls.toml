@@ -1,0 +1,148 @@
+# Pure code
+# Each case starts in a fresh Sapi folder with the acceptance profile.
+
+[cases.bad-input]
+kind = "falls"
+covers = ["RequestFailure","ReadStatus"]
+
+[[cases.bad-input.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'bad'
+body = '{'
+statuses = [400]
+error = true
+
+[[cases.bad-input.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'bad'
+body = '{"text":"  "}'
+statuses = [400]
+error = true
+
+[[cases.bad-input.steps]]
+action = 'request'
+method = 'GET'
+path = '/v1/calls/bad'
+statuses = [404]
+error = true
+
+[[cases.bad-input.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls/missing/resume'
+statuses = [404]
+error = true
+
+[cases.stop-follow-resume]
+kind = "falls"
+covers = ["StopOutcome","FollowUpReceipt","ResumeOutcome","BusyWorker"]
+
+[[cases.stop-follow-resume.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'held'
+body = '{"text":"Open the fixture listing form. Wait for the missing listing ID before filling it."}'
+statuses = [202]
+id = 'held'
+
+[[cases.stop-follow-resume.steps]]
+action = 'wait'
+path = '/v1/calls/held'
+id = 'held'
+states = ["running"]
+
+[[cases.stop-follow-resume.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'queued'
+body = '{"text":"Open the second fixture listing in the computer-use worker. Wait for the required input."}'
+statuses = [202]
+id = 'queued'
+
+[[cases.stop-follow-resume.steps]]
+action = 'request'
+method = 'GET'
+path = '/v1/calls/queued'
+statuses = [200]
+id = 'queued'
+states = ["queued"]
+
+[[cases.stop-follow-resume.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls/queued/stop'
+statuses = [200]
+id = 'queued'
+states = ["stopped"]
+
+[[cases.stop-follow-resume.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls/held/follow-up'
+statuses = [200]
+body = '{"text":"How far along are you?"}'
+id = 'held'
+disp = ["answered"]
+
+[[cases.stop-follow-resume.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls/held/resume'
+statuses = [409]
+error = true
+
+[[cases.stop-follow-resume.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls/held/stop'
+statuses = [200,202]
+id = 'held'
+states = ["stopping","stopped"]
+
+[[cases.stop-follow-resume.steps]]
+action = 'wait'
+path = '/v1/calls/held'
+id = 'held'
+states = ["stopped"]
+
+[[cases.stop-follow-resume.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls/held/follow-up'
+statuses = [200]
+body = '{"text":"Use listing ID Z-54. Return it in the result."}'
+id = 'held'
+disp = ["queued"]
+
+[[cases.stop-follow-resume.steps]]
+action = 'request'
+method = 'GET'
+path = '/v1/calls/held'
+statuses = [200]
+states = ["stopped"]
+id = 'held'
+
+[[cases.stop-follow-resume.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls/held/resume'
+statuses = [202]
+id = 'held'
+
+[[cases.stop-follow-resume.steps]]
+action = 'wait'
+path = '/v1/calls/held'
+id = 'held'
+liveRoles = ["do"]
+states = ["succeeded"]
+has = ["Z-54"]
+
+# IO
+[environment]
+transport = "localhost HTTP"

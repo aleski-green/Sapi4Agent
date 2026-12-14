@@ -1,0 +1,101 @@
+# Pure code
+# Each case starts in a fresh Sapi folder with the acceptance profile.
+
+[cases.key-retry]
+kind = "edge"
+covers = ["RetryCreation","AcceptedDispatch"]
+
+[[cases.key-retry.steps]]
+action = 'race'
+method = 'POST'
+path = '/v1/calls'
+key = 'race-key'
+body = '{"text":"Prepare the local draft and report the reference MK-82."}'
+statuses = [200,202]
+id = 'race-key'
+
+[[cases.key-retry.steps]]
+action = 'wait'
+path = '/v1/calls/race-key'
+id = 'race-key'
+liveRoles = ["fast"]
+states = ["succeeded"]
+has = ["MK-82"]
+
+[[cases.key-retry.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'race-key'
+body = '{"text":"different task"}'
+statuses = [409]
+error = true
+
+[[cases.key-retry.steps]]
+action = 'request'
+method = 'GET'
+path = '/v1/calls/race-key'
+statuses = [200]
+id = 'race-key'
+states = ["succeeded"]
+has = ["MK-82"]
+
+[cases.local-and-ignored]
+kind = "edge"
+covers = ["LocalListener","IgnoredImpulse"]
+
+[[cases.local-and-ignored.steps]]
+action = 'localOnly'
+
+[[cases.local-and-ignored.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'idle'
+body = '{"text":"fixture idle signal"}'
+statuses = [204]
+
+[[cases.local-and-ignored.steps]]
+action = 'request'
+method = 'GET'
+path = '/v1/calls/idle'
+statuses = [404]
+error = true
+
+[[cases.local-and-ignored.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'fast'
+body = '{"text":"What is the fixture reply for the current fast turn? Return F-15."}'
+statuses = [200]
+id = 'fast'
+
+[[cases.local-and-ignored.steps]]
+action = 'wait'
+path = '/v1/calls/fast'
+id = 'fast'
+liveRoles = ["fast"]
+states = ["succeeded"]
+has = ["F-15"]
+
+[[cases.local-and-ignored.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'slow'
+body = '{"text":"Use the slow reasoning fixture and return S-20."}'
+statuses = [200]
+id = 'slow'
+
+[[cases.local-and-ignored.steps]]
+action = 'wait'
+path = '/v1/calls/slow'
+id = 'slow'
+liveRoles = ["slow"]
+states = ["succeeded"]
+has = ["S-20"]
+
+# IO
+[environment]
+transport = "localhost HTTP"

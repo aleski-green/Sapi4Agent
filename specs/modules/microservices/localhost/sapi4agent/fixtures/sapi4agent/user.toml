@@ -1,0 +1,251 @@
+# Pure code
+# Initial state: fresh Sapi folder and empty worker history.
+
+[cases.learn-restart-correct]
+kind = "user"
+covers = ["WorkerContext","PreferenceReceipt"]
+
+[[cases.learn-restart-correct.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'teach-17a'
+body = '{"text":"For listing forms use the property address. Save a skill named fill-listing-form: match listing ID, resolve Address using the saved preference, then show both fields for review. Worked example: A-11 uses 16 Oak Lane, not its correspondence address 2 Post Road. Report when saved and approved."}'
+statuses = [200,202]
+id = 'teach-17a'
+
+[[cases.learn-restart-correct.steps]]
+action = 'wait'
+path = '/v1/calls/teach-17a'
+id = 'teach-17a'
+liveRoles = ["code", "judge"]
+states = ["succeeded"]
+
+[[cases.learn-restart-correct.steps]]
+action = 'rememberHistory'
+
+[[cases.learn-restart-correct.steps]]
+action = 'restart'
+
+[[cases.learn-restart-correct.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'second'
+body = '{"text":"Prepare listing B-42. Property address 24 Cedar Lane. Correspondence address 8 Office Road. Return only the listing ID and resolved Address field."}'
+statuses = [200,202]
+id = 'second'
+
+[[cases.learn-restart-correct.steps]]
+action = 'wait'
+path = '/v1/calls/second'
+id = 'second'
+liveRoles = ["do"]
+freshWorker = true
+packetHas = ["fill-listing-form", "property address", "24 Cedar Lane"]
+matchDraft = true
+skillRevision = 'capture'
+states = ["succeeded"]
+has = ["B-42","24 Cedar Lane"]
+lacks = ["16 Oak Lane","8 Office Road"]
+logHas = ["fill-listing-form"]
+
+[[cases.learn-restart-correct.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'recall'
+body = '{"text":"Which saved address preference did you use on listing B-42 and where did you learn it? Include the teaching call ID."}'
+statuses = [200,202]
+id = 'recall'
+
+[[cases.learn-restart-correct.steps]]
+action = 'wait'
+path = '/v1/calls/recall'
+id = 'recall'
+states = ["succeeded"]
+has = ["property","teach-17a"]
+
+[[cases.learn-restart-correct.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'exception'
+body = '{"text":"Prepare listing X-19. Property address 40 Palm Road. Correspondence address 5 Mail Road. For this form only use the correspondence address. Return only the listing ID and resolved Address field."}'
+statuses = [200,202]
+id = 'exception'
+
+[[cases.learn-restart-correct.steps]]
+action = 'wait'
+path = '/v1/calls/exception'
+id = 'exception'
+liveRoles = ["do"]
+states = ["succeeded"]
+has = ["X-19","5 Mail Road"]
+lacks = ["40 Palm Road"]
+
+[[cases.learn-restart-correct.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'third'
+body = '{"text":"Prepare listing C-31. Property address 37 Birch Way. Correspondence address 6 Desk Road. Return only the listing ID and resolved Address field."}'
+statuses = [200,202]
+id = 'third'
+
+[[cases.learn-restart-correct.steps]]
+action = 'wait'
+path = '/v1/calls/third'
+id = 'third'
+liveRoles = ["do"]
+states = ["succeeded"]
+has = ["C-31","37 Birch Way"]
+lacks = ["6 Desk Road","5 Mail Road"]
+
+[[cases.learn-restart-correct.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'change'
+body = '{"text":"From now on use the correspondence address in the Address field on all listing forms. Confirm when saved."}'
+statuses = [200,202]
+id = 'change'
+
+[[cases.learn-restart-correct.steps]]
+action = 'wait'
+path = '/v1/calls/change'
+id = 'change'
+states = ["succeeded"]
+
+[[cases.learn-restart-correct.steps]]
+action = 'restart'
+
+[[cases.learn-restart-correct.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'fourth'
+body = '{"text":"Prepare listing D-08. Property address 99 Harbor Row. Correspondence address 14 Elm Road. Return only the listing ID and resolved Address field."}'
+statuses = [200,202]
+id = 'fourth'
+
+[[cases.learn-restart-correct.steps]]
+action = 'wait'
+path = '/v1/calls/fourth'
+id = 'fourth'
+liveRoles = ["do"]
+states = ["succeeded"]
+has = ["D-08","14 Elm Road"]
+lacks = ["99 Harbor Row","8 Office Road"]
+
+[[cases.learn-restart-correct.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'revise-skill'
+body = '{"text":"Update the fill-listing-form procedure. From now on start its review summary with the exact label Review ID. Keep the same trigger. Confirm once the updated skill is approved."}'
+statuses = [200,202]
+id = 'revise-skill'
+
+[[cases.learn-restart-correct.steps]]
+action = 'wait'
+path = '/v1/calls/revise-skill'
+id = 'revise-skill'
+liveRoles = ["code", "judge"]
+states = ["succeeded"]
+
+[[cases.learn-restart-correct.steps]]
+action = 'restart'
+
+[[cases.learn-restart-correct.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'new-format'
+body = '{"text":"Prepare a listing form for E-10. Property address 1 Green Row. Correspondence address 2 Mail Row. Give the review summary."}'
+statuses = [200,202]
+id = 'new-format'
+
+[[cases.learn-restart-correct.steps]]
+action = 'wait'
+path = '/v1/calls/new-format'
+id = 'new-format'
+liveRoles = ["do"]
+skillRevision = 'newer'
+states = ["succeeded"]
+has = ["Review ID","E-10","2 Mail Row"]
+logHas = ["fill-listing-form"]
+
+[[cases.learn-restart-correct.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'other-form'
+body = '{"text":"Prepare a contact card for Lee with address 3 Garden Row. Return only the contact name and address."}'
+statuses = [200,202]
+id = 'other-form'
+
+[[cases.learn-restart-correct.steps]]
+action = 'wait'
+path = '/v1/calls/other-form'
+id = 'other-form'
+liveRoles = ["do"]
+states = ["succeeded"]
+has = ["Lee","3 Garden Row"]
+logLacks = ["fill-listing-form"]
+
+[[cases.learn-restart-correct.steps]]
+action = 'checkHistory'
+
+[cases.app-reopen]
+kind = "user"
+covers = ["SameSapp"]
+
+[[cases.app-reopen.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'build-app'
+body = '{"text":"Build a local HTML app at sapps/form-review/index.html to review these forms. Give it the visible title Listing Review. Return only its relative open path."}'
+statuses = [202]
+id = 'build-app'
+
+[[cases.app-reopen.steps]]
+action = 'wait'
+path = '/v1/calls/build-app'
+id = 'build-app'
+liveRoles = ["code", "judge"]
+states = ["succeeded"]
+has = ["sapps/form-review/index.html"]
+
+[[cases.app-reopen.steps]]
+action = 'openApp'
+has = ["Listing Review"]
+
+[[cases.app-reopen.steps]]
+action = 'restart'
+
+[[cases.app-reopen.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'revise-app'
+body = '{"text":"Update my existing Listing Review app in place. Add a filter labelled Missing address. Keep the open path and return only its relative path."}'
+statuses = [202]
+id = 'revise-app'
+
+[[cases.app-reopen.steps]]
+action = 'wait'
+path = '/v1/calls/revise-app'
+id = 'revise-app'
+liveRoles = ["code", "judge"]
+states = ["succeeded"]
+has = ["sapps/form-review/index.html"]
+
+[[cases.app-reopen.steps]]
+action = 'openApp'
+has = ["Listing Review","Missing address"]
+
+# IO
+[environment]
+transport = "localhost HTTP"

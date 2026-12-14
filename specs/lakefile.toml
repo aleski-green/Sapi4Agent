@@ -1,0 +1,23 @@
+name = "spec4"
+defaultTargets = ["TestEnv", "Sapi4agent"]
+
+[[require]]
+name = "LSpec"
+git = "https://github.com/argumentcomputer/LSpec"
+rev = "b12338b60c87cc2d2dfeeeaa16d859100ec038c8"
+
+[[require]]
+name = "leanws"
+git = "https://github.com/theoriclabs/leanws"
+rev = "89df4fef75510315bdb1b9fbbadaadb7d06158f2"
+
+[[lean_lib]]
+name = "TestEnv"
+srcDir = "test-env"
+
+
+[[lean_lib]]
+name = "Sapi4agent"
+srcDir = "modules/microservices/localhost/sapi4agent"
+roots = ["«sapi4agent.spec»", "«sapi4agent.contract»", "«sapi4agent.codex»"]
+
