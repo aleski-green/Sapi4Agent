@@ -4,7 +4,7 @@ One Sapi runs as one localhost HTTP service. Each agent has its own folder for c
 
 - [Implementation](implementation/sapi4agent.hs) — the single-file Haskell service and initial brain template.
 - [Specifications](specs/modules/microservices/localhost/sapi4agent/) — Lean domain model, HTTP contract, executable tests, fixtures and Haskell declaration blueprint.
-- [Guides](specs/guides/) and [test instructions](specs/README.md).
+- [Test instructions](specs/README.md).
 
 From the repository root, with GHC, Cabal and the configured worker CLI authenticated:
 
