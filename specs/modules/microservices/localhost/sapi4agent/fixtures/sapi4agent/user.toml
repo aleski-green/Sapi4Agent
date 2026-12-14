@@ -340,7 +340,7 @@ states = ["succeeded"]
 workerRoles = ["fast"]
 freshWorker = true
 matchDraft = true
-lacks = ["Ready for review"]
+leadLacks = ["Ready for review"]
 
 [[cases.learn-commands.steps]]
 action = 'request'

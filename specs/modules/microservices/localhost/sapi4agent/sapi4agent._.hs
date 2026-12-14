@@ -132,7 +132,6 @@ replace :: Call -> Store -> Store
 snapshot :: Call -> J
 ref :: Text -> Text -> J
 sample :: Call
-defaults :: J
 has :: Foldable t => Text -> t Text -> Bool
 wordsOf :: Text -> [Text]
 tokens :: Text -> [Text]
@@ -160,12 +159,12 @@ suffix :: [Char]
 revisionId :: B.ByteString -> Text
 packet :: (KeyValue e a, ToJSON v1, ToJSON v2) => v1 -> v2 -> [a]
 metadataMark :: Text
-protocol :: (Eq a, IsString a) => a -> Text
 decodeMsg :: Text -> J
+unfence :: Text -> Text
 appOpenPath :: (Semigroup a, IsString a) => a -> a
 nonempty :: Text -> Maybe Text
 respond :: ToJSON a => Status -> [Header] -> a -> W.Response
-renderPrompts :: J -> Text
+renderPrompts :: Text -> J -> Text
 contract :: J
 initialBrainTemplate :: BrainSource
 scoreNames :: [(JudgeScore,Text)]
@@ -174,7 +173,7 @@ parseScore :: J -> Maybe JudgeScore
 rubrics, scoreLabels :: [Text]
 number :: J -> Integer
 reviewEpisodes :: ReviewCursor -> ReviewCursor -> [EvidenceRecord] -> [EvidenceRecord]
-prepareJudgePrompt :: JudgeInstructions -> JudgeInput -> HarnessPrompt
+prepareJudgePrompt :: J -> JudgeInstructions -> JudgeInput -> HarnessPrompt
 judgeInputValue :: JudgeInput -> J
 validScores :: Bool -> [J] -> J -> Bool
 parseEventStatus :: J -> Maybe EventStatus
@@ -239,6 +238,9 @@ connectSettings :: [Char] -> IO [((Text, Text), Value)]
 loadRoles :: Runtime -> FilePath -> J -> IO J
 managedPrompts :: Runtime -> IO J
 rolePrompts :: Runtime -> IO J
+installPrompts :: [Char] -> IO ()
+workerProtocol :: Runtime -> Text -> IO Text
+judgeGuide :: Runtime -> IO J
 serve :: FilePath -> Maybe Warp.Port -> IO ()
 main :: IO ()
 configNumber :: Runtime -> Text -> Text -> IO Integer

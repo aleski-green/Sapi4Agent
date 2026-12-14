@@ -715,6 +715,23 @@ def promptOwner : Agency → PromptOwner
   | .judge => .orchestrator
   | .worker _ => .brain
 
+structure PromptFile where
+  roles : List (Text × Text)
+  service : List (Text × Text)
+  deriving DecidableEq
+
+def RoleRevision (before after : PromptFile) (role text : Text) : Prop :=
+  after = { before with roles := before.roles.map (fun (r, t) => if r = role then (r, text) else (r, t)) }
+
+def unfence (raw : Text) : Text :=
+  match (raw.trimAscii.toString.splitOn "\n") with
+  | first :: rest@(_ :: _) =>
+    if first.startsWith "```" && rest.getLast? == some "```" then "\n".intercalate rest.dropLast else raw.trimAscii.toString
+  | _ => raw.trimAscii.toString
+
+def CodeReplyAccepted {α : Type} (decode : Text → Option α) (raw : Text) (succeeded : Bool) : Prop :=
+  succeeded = true → (decode (unfence raw)).isSome
+
 /- IO -/
 
 structure Runtime where

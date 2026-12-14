@@ -362,6 +362,12 @@ def groundedBrainStat (entry : BrainStat) : Bool :=
     (resume : Option SessionId) : Prop :=
   resume = if call.harness = current then call.session else none
 
+@[reducible] def PromptCandidate (before after : PromptFile) (role text : Text) : Prop :=
+  role ∈ before.roles.map (·.1) ∧ RoleRevision before after role text
+
+@[reducible] def CodeTurnOutcome {α : Type} (decode : Text → Option α) (raw : Text) (call : CallStatus) : Prop :=
+  CodeReplyAccepted decode raw (decide (call.phase = .succeeded))
+
 /- Service-owned provenance. An episode extracted from a call names the linked
    harness (legacy: adapter executable), the role profile's model and the call's latest worker session.
    The service applies EpisodeFollowUp, then accepts updateEpisodic only when it

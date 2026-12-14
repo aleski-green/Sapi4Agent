@@ -182,7 +182,7 @@ def mock (role : String) (saved : Option String) : IO UInt32 := do
   emit (json% {event: "progress", message: "Processing request"})
   let ctx := get task "packet"
   let reply ← if role == "judge" then pure (← judgeReply task (field task "request")).compress
-    else if role == "code" then pure (← codeReply task (field ctx "request")).compress
+    else if role == "code" then pure ("```json\n" ++ (← codeReply task (field ctx "request")).compress ++ "\n```")
     else do
       let (text,metadata) ← ordinary ctx
       pure (text ++ "\n---SAPI-METADATA---\n" ++ metadata.compress)
@@ -226,6 +226,8 @@ def seed (folder : System.FilePath) (allowExternal := false) : IO Unit := do
   let runner ← IO.FS.realPath (fixtureDir.parent.get!.parent.get! / "sapi4agent.test.lean")
   let lean ← IO.appPath
   let dest := folder / "connect.toml"
+  let root := (List.range 5).foldl (fun p _ => p.parent.get!) (← IO.FS.realPath (fixtureDir.parent.get!.parent.get!))
+  IO.FS.writeFile (folder / "prompts.toml") (← IO.FS.readFile (root / "implementation" / "prompts.toml"))
   if !allowExternal then
     let profile ← IO.FS.readFile (fixtureDir / "harnesses" / "mock.toml")
     IO.FS.createDirAll (folder / "harnesses")
@@ -277,6 +279,7 @@ structure Step where
   states : List String := []
   has : List String := []
   lacks : List String := []
+  leadLacks : List String := []
   logHas : List String := []
   logLacks : List String := []
   disp : List String := []
@@ -359,6 +362,8 @@ def verifyReply (step : Step) (reply : Reply) : Except String Unit := do
   let result ← json.getObjValAs? (Option String) "result"
   checkWords (String.intercalate "\n" log) step.logHas step.logLacks
   checkWords (result.getD "") step.has step.lacks
+  for word in step.leadLacks do
+    requireThat (!((result.getD "").trimAscii.toString.toLower.startsWith word.toLower)) s!"reply leads with {word}"
 
 def validateStep (s : Step) : Except String Unit := do
   match s.action with
@@ -443,7 +448,7 @@ def start (s : Service) : IO Unit := do
 def awaitState (s : Service) (step : Step) : IO Unit := TestEnv.withTimeout 180000 do
   repeat
     let reply ← send s.port step
-    let read := {step with statuses := [200], states := [], has := [], lacks := [], logHas := [], logLacks := []}
+    let read := {step with statuses := [200], states := [], has := [], lacks := [], leadLacks := [], logHas := [], logLacks := []}
     IO.ofExcept (verifyReply read reply)
     let j ← IO.ofExcept (Json.parse reply.body)
     let state ← IO.ofExcept (j.getObjValAs? String "state")
@@ -540,8 +545,8 @@ def runSteps (s : Service) (c : Case) : IO Unit := do
     catch e =>
       throw (IO.userError s!"step {i+1} {step.action} {step.path}: {e}")
 
-def runCase (cmd : String) (args : Array String) (port : UInt16) (c : Case) (external : Bool) : IO Unit :=
-  IO.FS.withTempDir fun folder => do
+def runCase (cmd : String) (args : Array String) (port : UInt16) (c : Case) (external : Bool) : IO Unit := do
+  let run (folder : System.FilePath) : IO Unit := do
     LlmHarness.seed folder external
     let s : Service := ⟨cmd,args,folder,port,← IO.mkRef none,← IO.mkRef 0,c.caseId,← IO.mkRef 0,← IO.mkRef ""⟩
     try
@@ -549,6 +554,12 @@ def runCase (cmd : String) (args : Array String) (port : UInt16) (c : Case) (ext
       runSteps s c
     finally
       halt s
+  if !external then return ← IO.FS.withTempDir run
+  let folder ← IO.FS.createTempDir
+  try run folder catch err =>
+    IO.eprintln s!"kept failed agent folder: {folder}"
+    throw err
+  IO.FS.removeDirAll folder
 
 def config : Config := ⟨⟨"lean",#["--run","runner","--mock","{role}"],#["--run","runner","--mock","{role}","{session}"],
   "event","session","session","progress","message","reply","text",none⟩,⟨"127.0.0.1",rfl⟩,⟨8170,by decide⟩,⟨60,rfl⟩,⟨3,rfl⟩,
@@ -849,6 +860,22 @@ def offline : IO UInt32 := do
         exact decide (EpisodeFollowUp h proposal entry)
       LSpec.expect (follows [first] first (ep "call-a.1" ⟨.episode, "call-a"⟩) && !follows [first] first first &&
         follows [] first first) "episode follow-up"
+    it "a prompts candidate revises exactly one known role" do
+      let file : PromptFile := ⟨[("code","a"),("fast","b")],[("shared","p")]⟩
+      let ok (after : PromptFile) (role : String) : Bool := by
+        letI : Decidable (PromptCandidate file after role "x") := by unfold PromptCandidate RoleRevision; infer_instance
+        exact decide (PromptCandidate file after role "x")
+      LSpec.expect (ok ⟨[("code","x"),("fast","b")],[("shared","p")]⟩ "code" &&
+        !ok ⟨[("code","x"),("fast","b")],[("shared","q")]⟩ "code" &&
+        !ok ⟨[("code","x"),("fast","x")],[("shared","p")]⟩ "code" && !ok file "judge") "prompt candidate"
+    it "a code reply succeeds only when its unfenced JSON decodes" do
+      let decode := fun (t : String) => (Json.parse t).toOption
+      let fenced := "```json\n{\"result\":\"ok\"}\n```"
+      let accepted (raw : String) (ok : Bool) : Bool := by
+        letI : Decidable (CodeReplyAccepted decode raw ok) := by unfold CodeReplyAccepted; infer_instance
+        exact decide (CodeReplyAccepted decode raw ok)
+      LSpec.expect (unfence fenced == "{\"result\":\"ok\"}" && unfence " {\"a\":1} " == "{\"a\":1}" &&
+        accepted fenced true && accepted "{\"a\":1}" true && !accepted "not json" true && accepted "not json" false) "code reply"
     it "submitted work needs a matching Location" do
       let request : Step := {action := "request", path := "/v1/calls", statuses := [202], id := "c17"}
       let json := "{\"call_id\":\"c17\",\"state\":\"queued\",\"log\":[],\"result\":null}"
@@ -892,10 +919,17 @@ def callHTTP (s : Service) (id text : String) (operation := "") : IO Json := do
   check (step.statuses.contains r.code) s!"{step.path} failed: {r.body}"
   IO.ofExcept (Json.parse r.body)
 
+partial def readShared (p : System.FilePath) (attempt : Nat := 0) : IO String := do
+  try IO.FS.readFile p
+  catch err =>
+    if attempt < 24 && System.Platform.isWindows then
+      IO.sleep 20
+      readShared p (attempt + 1)
+    else throw err
 def readJsonFile (p : System.FilePath) : IO Json := do
-  IO.ofExcept (Json.parse (← IO.FS.readFile p))
+  IO.ofExcept (Json.parse (← readShared p))
 def readLines (p : System.FilePath) : IO (List Json) := do
-  let content ← IO.FS.readFile p
+  let content ← readShared p
   ((content.splitOn "\n").filter (!·.trimAscii.isEmpty)).mapM (fun line => IO.ofExcept (Json.parse line))
 
 def withBlockedWrites (path : System.FilePath) (action : IO Unit) : IO Unit := do
@@ -1435,7 +1469,8 @@ def runtimeCheck (port : UInt16) (cmd : System.FilePath) : IO UInt32 := do
       start s
       halt s
       IO.FS.writeFile (folder / "manifest.toml") "[roles]\njudge = \"MANIFEST-JUDGE-OWNER\"\n"
-      IO.FS.writeFile (folder / "prompts.toml") "[roles]\njudge = \"FORBIDDEN-PROMPTS-JUDGE\"\n"
+      let prompts ← IO.FS.readFile (folder / "prompts.toml")
+      IO.FS.writeFile (folder / "prompts.toml") ("[roles]\njudge = \"FORBIDDEN-PROMPTS-JUDGE\"\n\n[protocol]" ++ (prompts.splitOn "\n[protocol]").getD 1 "")
       IO.FS.writeFile (folder / "review.json") "{\"dueAt\":0,\"cursor\":0,\"pending\":null}"
       start s
       checkPeriodic s

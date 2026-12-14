@@ -1,5 +1,5 @@
 # Production harness for Claude Code in print mode. The prompt is sent on stdin.
-# Not yet run against a live CLI: verify with the external adapter run before relying on it.
+# Verified with --real-suite on Claude Code 2.1.346.
 port = 8170
 executable = "claude"
 executableEnv = "SAPI_CLAUDE"
@@ -13,8 +13,9 @@ sessionPath = "session_id"
 progressEvent = "assistant"
 progressPath = "message.stop_reason"
 replyEvent = "result"
-replyKindPath = "subtype"
-replyKind = "success"
+# claude -p marks failures with is_error (subtype can still be "success")
+replyKindPath = "is_error"
+replyKind = false
 replyPath = "result"
 
 [modes]
