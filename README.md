@@ -12,7 +12,7 @@ From the repository root, with GHC, Cabal and the configured worker CLI authenti
 cabal run implementation/sapi4agent.hs -- serve ../my-sapi 8170
 ```
 
-A fresh agent copies the [production adapter](implementation/connect.toml) into its folder. For a standalone service binary, place the adapter beside the binary or set `SAPI_ADAPTER` to its path. The fixture suite selects the simulated `llmharness` adapter.
+A fresh agent copies the [harnesses](implementation/harnesses/) folder into its own folder. `harnesses/harness.toml` links one complete harness file (`claude.toml` or `codex.toml`); edit `use` to switch, and resumes then start fresh sessions. For a standalone service binary, place `harnesses/` beside the binary or set `SAPI_ADAPTER` to that folder (a single adapter TOML file still works as a legacy `connect.toml`). The fixture suite selects the simulated `llmharness` adapter.
 
 In another terminal:
 

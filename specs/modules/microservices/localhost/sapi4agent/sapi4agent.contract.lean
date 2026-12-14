@@ -356,6 +356,20 @@ def groundedBrainStat (entry : BrainStat) : Bool :=
 @[reducible] def RecordedJudgment (entry : BrainStat) (before after : List BrainStat) : Prop :=
   groundedBrainStat entry = true ∧ after = before ++ [entry]
 
+/- harnesses/harness.toml links one complete harness file. A session belongs to the
+   harness that created it: resume only under that harness, otherwise start fresh. -/
+@[reducible] def ResumeHarness (call : CallStatus) (current : Option HarnessName)
+    (resume : Option SessionId) : Prop :=
+  resume = if call.harness = current then call.session else none
+
+/- Service-owned provenance. An episode extracted from a call names the linked
+   harness (legacy: adapter executable), the role profile's model and the call's latest worker session.
+   The service applies EpisodeFollowUp, then accepts updateEpisodic only when it
+   returns exactly history ++ [entry] (EpisodeAppended); otherwise the turn fails. -/
+@[reducible] def EpisodeProvenance (call : CallStatus) (adapter : Text) (model : Option Text)
+    (entry : Entry Episode) : Prop :=
+  entry.causedBy = some call.call.id ∧ entry.provenance = some ⟨adapter, model, call.session⟩
+
 @[reducible] def JudgeMayAccept (entry : BrainStat) (persisted : Bool)
     (contractPassed baseMatches : Bool) : Prop :=
   groundedBrainStat entry = true ∧ persisted = true ∧

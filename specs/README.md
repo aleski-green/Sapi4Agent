@@ -14,7 +14,7 @@ lake env lean --run $runner --runtime-check 45395 $service
 lake env lean --run $runner --snapshot-check 45396 $service
 ```
 
-The default suite starts a real localhost service and invokes the deterministic Lean 4 [llmharness](modules/microservices/localhost/sapi4agent/sapi4agent.test.lean) selected by the [fixture adapter](modules/microservices/localhost/sapi4agent/fixtures/sapi4agent/connect.toml). It runs offline. Each scenario gets its own agent folder. Restarts reuse that folder.
+The default suite starts a real localhost service and invokes the deterministic Lean 4 [llmharness](modules/microservices/localhost/sapi4agent/sapi4agent.test.lean) selected by the [fixture harness](modules/microservices/localhost/sapi4agent/fixtures/sapi4agent/harnesses/mock.toml). It runs offline. Each scenario gets its own agent folder. Restarts reuse that folder.
 
 | Check | What it exercises |
 |---|---|
@@ -37,10 +37,10 @@ For the brain check the mock judge receives a real patch. The verifier applies i
 
 ## External adapter run (explicit request only)
 
-Run this section only on an explicit request, after the mock checks pass. With the real worker CLI installed and authenticated, select the installed [adapter](../implementation/connect.toml). The Lean runner forwards the worker stream and records its replies. Use a fresh port. The same seven scenarios use the external executable selected by that TOML file.
+Run this section only on an explicit request, after the mock checks pass. With the real worker CLI installed and authenticated, select an installed [harness file](../implementation/harnesses/). The Lean runner forwards the worker stream and records its replies. Use a fresh port. The same seven scenarios use the external executable selected by that TOML file.
 
 ```powershell
-$env:SAPI_TEST_CONNECT = (Resolve-Path ../implementation/connect.toml).Path
+$env:SAPI_TEST_CONNECT = (Resolve-Path ../implementation/harnesses/codex.toml).Path
 try {
   lake env lean --run $runner --real-suite 45394 $service serve . 45394
 } finally {

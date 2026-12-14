@@ -57,7 +57,7 @@ data SlotPolicy = SlotPolicy { fastReplySlot, rsiAgencySlot :: SlotId } deriving
 type Allocation = [(SlotId,Agency)]
 data Route = Auto Text | Start Worker | Resume Worker Text deriving (Eq,Show)
 data Call = Call { call_id, request, state, worker :: Text, origin :: Text, parent :: J,
-  progress, pending :: [Text], result, session :: Maybe Text } deriving (Generic,Show,Eq)
+  progress, pending :: [Text], result, session, harness :: Maybe Text } deriving (Generic,Show,Eq)
 instance ToJSON Call
 instance FromJSON Call
 data Store = Store { calls :: [Call], memory, sessions :: J } deriving (Generic,Eq)
@@ -142,6 +142,8 @@ chooseWorker :: IsString a => Text -> a
 revisionTag :: J -> Text
 records :: J -> Key -> [J]
 revise :: [J] -> Value -> J
+followUp :: [J] -> J -> J
+scoped :: Maybe Text -> Text -> Text
 merge :: Value -> Value -> J
 methods :: [Text]
 example :: J
@@ -222,6 +224,7 @@ turn :: ToJSON v => Runtime -> Call -> Route -> v -> IO J
 track :: [Char] -> String -> IO ()
 stage :: Runtime -> J -> IO (Fields,IO [J])
 remember :: (ToJSON v1, ToJSON v2, ToJSON v3) => Runtime -> v1 -> Call -> v2 -> v3 -> IO J
+provenance :: Runtime -> Call -> IO J
 finish :: Runtime -> Call -> Either E.SomeException J -> IO ()
 launch :: ToJSON v => Runtime -> (Call,Route,v,Maybe SlotId) -> IO ()
 pump :: Runtime -> IO b
@@ -229,6 +232,9 @@ admit :: Runtime -> Text -> Text -> Text -> IO (Maybe Call)
 dispatch :: Runtime -> Call -> IO W.Response
 api :: Runtime -> W.Request -> IO W.Response
 readSettings :: FilePath -> IO [((Text, Text), Value)]
+harnessFile :: [Char] -> IO (Maybe Text,FilePath)
+harnessName :: [Char] -> IO (Maybe Text)
+installHarnesses :: [Char] -> IO ()
 connectSettings :: [Char] -> IO [((Text, Text), Value)]
 loadRoles :: Runtime -> FilePath -> J -> IO J
 managedPrompts :: Runtime -> IO J

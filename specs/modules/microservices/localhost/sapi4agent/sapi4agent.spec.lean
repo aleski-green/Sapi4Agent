@@ -15,6 +15,8 @@ abbrev Length := Nat
 abbrev Text := String
 abbrev CallId := String
 abbrev SessionId := String
+/- The stem of the file harnesses/harness.toml links (codex, claude, …); none for legacy connect.toml. -/
+abbrev HarnessName := String
 abbrev RecordId := String
 
 inductive CodeTarget where
@@ -107,18 +109,27 @@ structure ParentRef where
   parent_id : RecordId
   deriving DecidableEq
 
+/-<user>an episode records which adapter, model and session produced it-/
+structure Provenance where
+  adapter : Text
+  model : Option Text
+  session : Option SessionId
+  deriving DecidableEq
+
 structure Entry (α : Type) where
   id : RecordId
   parent : ParentRef
   revision : {n : Nat // 0 < n}
   causedBy : Option CallId
   value : α
+  provenance : Option Provenance := none
   deriving DecidableEq
 
 structure Episode where
   experiencedAt : Timestamp
   meaning : Text
   tags : Array Text
+  deriving DecidableEq
 
 inductive EntityKind where
   | person | place | event | learnedKind (label : Text)
@@ -294,6 +305,7 @@ structure CallStatus where
   session : Option SessionId := none
   log : List Text
   result : Option Text
+  harness : Option HarnessName := none
 
 structure Slot where
   agency : Option Agency
@@ -384,9 +396,16 @@ def IdlePulse (brain : Brain) (nowMs : Timestamp) (before after : Context)
   let unchanged : Prop := after = before ∧ writes = 0 ∧ launches = 0
   idle → unchanged
 
-/-<proposition>each episode revision extends the existing history-/
+/-<proposition>each new episode record extends the existing history-/
 def EpisodeAppended (brain : Brain) (history : History) (entry : Entry Episode) : Prop :=
   brain.updateEpisodic history entry = history ++ [entry]
+
+/-<proposition>an episode is never revised in place; a repeated id becomes a new record parented to the previous one-/
+def EpisodeFollowUp (history : History) (proposal entry : Entry Episode) : Prop :=
+  entry.revision.val = 1 ∧ entry.value = proposal.value ∧ entry.id ∉ history.map (·.id) ∧
+  match history.reverse.find? (fun e => e.id == proposal.id || (proposal.id ++ ".").isPrefixOf e.id) with
+  | none => entry.id = proposal.id
+  | some prev => entry.parent = ⟨.episode, prev.id⟩
 
 /-<proposition>pulse and impulse label accepted calls by source-/
 def CallOrigin (brain : Brain) (nowMs : Timestamp) (input : Text) (context : Context)
@@ -620,7 +639,8 @@ structure JudgePacket where
 
 /- The sequence is assigned by the serialized writer, not the brain.
    Select changed episode IDs in (cursor,boundary], retaining their latest
-   revision at the boundary. New arrivals after the boundary wait for next run.
+   revision at the boundary. Episode follow-ups are separate records linked by
+   parent, so the judge sees the whole chain. New arrivals after the boundary wait for next run.
    Expectations are a complete snapshot, including pending/due/overdue entries.
    Previous assessments are latest L for the active revision, newest first;
    retain file order for timestamp ties. No brain classifier participates. -/

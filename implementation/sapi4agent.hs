@@ -9,9 +9,10 @@ build-depends: base >=4.16 && <5, aeson >=2, async, bytestring, directory, filep
 -- sapi4agent contract                 prints the JSON executable interface
 -- sapi4agent verify-brain PATH        checks brain.hs or a standalone executable
 -- sapi4agent brain METHOD             reads one JSON request and writes one JSON value
--- Inside FOLDER, edit prompts.toml, manifest.toml, connect.toml, or supply brain.hs / brain.exe
+-- Inside FOLDER, edit prompts.toml, manifest.toml, harnesses/*.toml, or supply brain.hs / brain.exe
 -- (brain on Unix). A custom executable takes METHOD as its only argument.
--- connect.toml selects the worker program, argument templates and JSONL event fields.
+-- harnesses/harness.toml links one complete harness file (worker program, argument templates,
+-- JSONL event fields, profiles); a legacy connect.toml is used when no harnesses folder exists.
 module Main where
 
 import Control.Applicative ((<|>))
@@ -149,7 +150,7 @@ parseRoute v = case str (field v "kind") of
  where w=str (field v "worker"); valid=w `elem` (take 4 roles++["code:brain","code:skills","code:sapps"])
 
 data Call = Call { call_id, request, state, worker :: Text, origin :: Text, parent :: J,
-  progress, pending :: [Text], result, session :: Maybe Text } deriving (Generic,Show,Eq)
+  progress, pending :: [Text], result, session, harness :: Maybe Text } deriving (Generic,Show,Eq)
 instance ToJSON Call
 instance FromJSON Call
 data Store = Store { calls :: [Call], memory, sessions :: J } deriving (Generic,Eq)
@@ -166,7 +167,7 @@ snapshot c = obj ["call_id" .= call_id c,"state" .= (case state c of "waiting-in
 ref :: Text -> Text -> J
 ref typ ident = obj ["parent_type" .= (typ::Text),"parent_id" .= (ident::Text)]
 sample :: Call
-sample = Call "example" "Hello" "queued" "fast" "extrinsic" (ref "sapi" "self") [] [] Nothing Nothing
+sample = Call "example" "Hello" "queued" "fast" "extrinsic" (ref "sapi" "self") [] [] Nothing Nothing Nothing
 
 defaults :: J
 defaults = obj $ zip (map key roles) $ map String
@@ -498,14 +499,20 @@ packet s c = ["context" .= s,"call" .= c]
 route :: Runtime -> Store -> Call -> IO (Text, Route, J)
 route rt s c = do
   evidence <- brain rt "retrieve" (packet s c)
+  current <- harnessName (folder rt)
+  -- A session belongs to the harness that created it; another linked harness starts fresh.
+  let own=if harness c==current then session c else Nothing
   if state c=="resume-queued" then do
     let w=fromMaybe "fast" (nonempty (worker c)); typ=workerType w
-    pure (w,if typ==Code Brain then Start typ else maybe (Start typ) (Resume typ) (session c),evidence)
+    pure (w,if typ==Code Brain then Start typ else maybe (Start typ) (Resume typ) own,evidence)
   else do
     r <- if "review-" `T.isPrefixOf` call_id c && worker c=="code:brain" then pure (obj ["kind" .= String "start","worker" .= String "code:brain"]) else brain rt "callSolver" (("findings",evidence):packet s c)
-    selected <- maybe (fail "Unknown route") pure (parseRoute r)
+    parsed <- maybe (fail "Unknown route") pure (parseRoute r)
+    let selected=case parsed of
+          Resume w sid | session c==Just sid && isNothing own -> Start w
+          other -> other
     case selected of
-      Resume w sid | not ((worker c==workerName w && session c==Just sid) || field (sessions s) (key (workerName w))==String sid) ->
+      Resume w sid | not ((worker c==workerName w && own==Just sid) || field (sessions s) (key (scoped current (workerName w)))==String sid) ->
         fail "Brain selected a session outside its worker slot"
       _ -> pure ()
     pure (routeWorker selected,selected,evidence)
@@ -583,13 +590,17 @@ reject code = E.throwIO . Failure code
 requireCall :: Store -> Text -> IO Call
 requireCall s i = maybe (reject status404 "Unknown call") pure (getCall i s)
 notify :: Runtime -> Text -> Text -> Text -> Text -> IO ()
-notify rt ident role sid msg = transaction rt $ \s -> do
+notify rt ident role sid msg = harnessName (folder rt) >>= \current -> transaction rt $ \s -> do
   c <- requireCall s ident
   let hasId = not (T.null sid)
-      ss = if hasId then change (key role) (String sid) (sessions s) else sessions s
-      updated = c {session=if hasId && role/="judge" then Just sid else session c,
+      own = hasId && role/="judge"
+      ss = if hasId then change (key (scoped current role)) (String sid) (sessions s) else sessions s
+      updated = c {session=if own then Just sid else session c,harness=if own then current else harness c,
                    progress=progress c ++ [msg | not (T.null msg)]}
   pure ((replace updated s){sessions=ss},())
+-- Role sessions are kept per linked harness; a legacy connect.toml keeps plain role keys.
+scoped :: Maybe Text -> Text -> Text
+scoped = maybe id (\h r -> h<>"/"<>r)
 
 decodeMsg :: Text -> J
 decodeMsg t = fromMaybe (obj ["result" .= t]) (decodeStrict' (TE.encodeUtf8 t))
@@ -730,15 +741,41 @@ remember :: (ToJSON v1, ToJSON v2, ToJSON v3) => Runtime -> v1 -> Call -> v2 -> 
 remember rt s c updates tags = do
   now <- millis
   batch <- items <$> brain rt "extractMemo" (["now" .= now,"updates" .= updates,"tags" .= tags] ++ packet s c)
+  origin <- provenance rt c
   let attach e = change "causedBy" (String (call_id c)) (change "parent" (ref "call" (call_id c)) e)
       entries = map attach (filter (safeId . str . flip field "id") batch)
-      episodes = filter ((=="episodic") . flip field "kind") entries
+      episodes = map (change "provenance" origin) (filter ((=="episodic") . flip field "kind") entries)
       index = filter ((/="episodic") . flip field "kind") entries
   current <- jsonIO (encode s)
   proposed <- brain rt "consolidateMemo" (["batch" .= index]++packet s c)
   mem <- maybe (fail "Invalid consolidated memory snapshot") pure (validateMemorySnapshot (memory current) proposed)
-  history <- foldM (\h e -> brain rt "updateEpisodic" ["history" .= h,"entry" .= revise (items h) e]) (toJSON (records mem "episodic")) episodes
+  let append h e = do
+        let entry=followUp (items h) e
+        next <- brain rt "updateEpisodic" ["history" .= h,"entry" .= entry]
+        unless (next==toJSON (items h++[entry])) (fail "updateEpisodic must append exactly the supplied episode")
+        pure next
+  history <- foldM append (toJSON (records mem "episodic")) episodes
   pure (change "episodic" history mem)
+-- An episode is never rewritten: a repeated id appends a follow-up parented to the previous record.
+followUp :: [J] -> J -> J
+followUp history e =
+  let ident=str (field e "id")
+      chain=[r | r<-history, let i=str (field r "id"), i==ident || (ident<>".") `T.isPrefixOf` i]
+      fresh1=change "revision" (toJSON (1::Int)) e
+      next=head [i | k<-[length chain ..], let i=ident<>"."<>T.pack (show k), i `notElem` map (str . flip field "id") history]
+  in case reverse chain of
+       [] -> fresh1
+       prev:_ -> change "id" (String next)
+                   (change "parent" (ref "episode" (str (field prev "id"))) fresh1)
+-- Service-owned: linked harness name (legacy: executable name), role profile model and the call's latest worker session.
+provenance :: Runtime -> Call -> IO J
+provenance rt c = do
+  cfg <- connectSettings (folder rt)
+  current <- harnessName (folder rt)
+  let role=profileName (worker c)
+      setting k=lookup ("profiles."<>role,k) cfg <|> lookup ("defaults",k) cfg
+      adapter=fromMaybe (maybe "" (T.pack . takeBaseName . T.unpack . str) (lookup ("","executable") cfg)) current
+  pure (obj ["adapter" .= adapter,"model" .= fromMaybe Null (setting "model"),"session" .= session c])
 finish :: Runtime -> Call -> Either E.SomeException J -> IO ()
 finish rt initial outcome = transaction rt $ \s -> do
   c <- requireCall s (call_id initial)
@@ -893,12 +930,38 @@ readSettings path = do
   multiline _ [] = ([],[])
   multiline delim (x:xs) = let (before,end)=T.breakOn delim x
                            in if T.null end then let (ys,zs)=multiline delim xs in (x:ys,zs) else ([before],xs)
--- A self-contained agent configuration wins; older partial profiles inherit adapter defaults.
+-- harnesses/harness.toml links one complete harness file by name; without it, connect.toml is the legacy harness.
+harnessFile :: [Char] -> IO (Maybe Text,FilePath)
+harnessFile root = do
+  let dir = root </> "harnesses"
+  linked <- doesFileExist (dir </> "harness.toml")
+  link <- readSettings (dir </> "harness.toml")
+  case lookup ("","use") link of
+    Just (String file) | safeId file && takeExtension (T.unpack file)==".toml" && file/="harness.toml" ->
+      pure (Just (T.pack (takeBaseName (T.unpack file))),dir </> T.unpack file)
+    _ | linked -> fail "harnesses/harness.toml must set use = \"<name>.toml\""
+    _ -> pure (Nothing,root </> "connect.toml")
+harnessName :: [Char] -> IO (Maybe Text)
+harnessName root = fst <$> harnessFile root
+-- A fresh agent copies the harnesses folder beside the binary, in implementation/, or at SAPI_ADAPTER.
+installHarnesses :: [Char] -> IO ()
+installHarnesses root = do
+  override <- lookupEnv "SAPI_ADAPTER"
+  exe <- getExecutablePath
+  found <- filterM (doesFileExist . (</> "harness.toml")) (maybe [takeDirectory exe </> "harnesses","implementation" </> "harnesses"] pure override)
+  forM_ (take 1 found) $ \dir -> do
+    files <- filter ((==".toml") . takeExtension) <$> listDirectory dir
+    createDirectoryIfMissing True (root </> "harnesses")
+    forM_ files $ \f -> B.readFile (dir </> f) >>= atomic (root </> "harnesses" </> f) . L.fromStrict
+-- A self-contained configuration wins; an older partial connect.toml inherits adapter defaults.
 connectSettings :: [Char] -> IO [((Text, Text), Value)]
 connectSettings root = do
-  let path = root </> "connect.toml"
+  blank <- not . or <$> mapM doesFileExist [root </> "harnesses" </> "harness.toml",root </> "connect.toml"]
+  when blank (installHarnesses root)
+  (name,path) <- harnessFile root
   local <- readSettings path
   if isJust (lookup ("harness","typePath") local) then pure local else do
+    when (isJust name) (fail ("Linked harness file is missing or incomplete: "++path))
     override <- lookupEnv "SAPI_ADAPTER"
     exe <- getExecutablePath
     let paths = maybe [takeDirectory exe </> "connect.toml","implementation" </> "connect.toml","connect.toml"] pure override

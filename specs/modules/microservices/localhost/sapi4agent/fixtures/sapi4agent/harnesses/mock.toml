@@ -11,6 +11,9 @@ progressPath = "message"
 replyEvent = "reply"
 replyPath = "text"
 
+[profiles.fast]
+model = "mock-fast"
+
 [review]
 everyHours = 24
 latestRelevant = 10

@@ -227,8 +227,10 @@ def seed (folder : System.FilePath) (allowExternal := false) : IO Unit := do
   let lean ← IO.appPath
   let dest := folder / "connect.toml"
   if !allowExternal then
-    let profile ← IO.FS.readFile (fixtureDir / "connect.toml")
-    IO.FS.writeFile dest ((profile.replace "\"lean\"" (toJson lean.toString).compress).replace "\"runner\"" (toJson runner.toString).compress)
+    let profile ← IO.FS.readFile (fixtureDir / "harnesses" / "mock.toml")
+    IO.FS.createDirAll (folder / "harnesses")
+    IO.FS.writeFile (folder / "harnesses" / "harness.toml") (← IO.FS.readFile (fixtureDir / "harnesses" / "harness.toml"))
+    IO.FS.writeFile (folder / "harnesses" / "mock.toml") ((profile.replace "\"lean\"" (toJson lean.toString).compress).replace "\"runner\"" (toJson runner.toString).compress)
     return
   let some path ← IO.getEnv "SAPI_TEST_CONNECT" | throw (IO.userError "--real-suite requires an explicit SAPI_TEST_CONNECT adapter")
   let cfg ← toml path
@@ -553,7 +555,7 @@ def config : Config := ⟨⟨"lean",#["--run","runner","--mock","{role}"],#["--r
   fun _ => ⟨"fixture","medium",.readOnly,#[],#[]⟩⟩
 
 def pref : Entry Preference := ⟨"listing-address",⟨.sapi,"sapi-a"⟩,⟨1,by decide⟩,some "teach",
-  ⟨"listing forms","property address"⟩⟩
+  ⟨"listing forms","property address"⟩,none⟩
 
 /- Executable model checks; pulse and hooks runtime acceptance is pending. -/
 def scheduledReminder : TriggerEvent := {
@@ -838,6 +840,15 @@ def offline : IO UInt32 := do
         exact decide (MayActivate config n passed v)
       LSpec.expect (allowed 3 true .approve && !allowed 4 true .approve &&
         !allowed 1 false .approve && !allowed 1 true (.criticize "revise")) "activation gate"
+    it "a repeated episode id appends a follow-up parented to the previous record" do
+      let ep (id : String) (p : ParentRef) : Entry Episode :=
+        {id := id, parent := p, revision := ⟨1, by decide⟩, causedBy := some "call-a", value := ⟨1, "met", #[]⟩}
+      let first := ep "call-a" ⟨.call, "call-a"⟩
+      let follows (h : History) (proposal entry : Entry Episode) : Bool := by
+        letI : Decidable (EpisodeFollowUp h proposal entry) := by unfold EpisodeFollowUp; split <;> infer_instance
+        exact decide (EpisodeFollowUp h proposal entry)
+      LSpec.expect (follows [first] first (ep "call-a.1" ⟨.episode, "call-a"⟩) && !follows [first] first first &&
+        follows [] first first) "episode follow-up"
     it "submitted work needs a matching Location" do
       let request : Step := {action := "request", path := "/v1/calls", statuses := [202], id := "c17"}
       let json := "{\"call_id\":\"c17\",\"state\":\"queued\",\"log\":[],\"result\":null}"
@@ -883,6 +894,9 @@ def callHTTP (s : Service) (id text : String) (operation := "") : IO Json := do
 
 def readJsonFile (p : System.FilePath) : IO Json := do
   IO.ofExcept (Json.parse (← IO.FS.readFile p))
+def readLines (p : System.FilePath) : IO (List Json) := do
+  let content ← IO.FS.readFile p
+  ((content.splitOn "\n").filter (!·.trimAscii.isEmpty)).mapM (fun line => IO.ofExcept (Json.parse line))
 
 def withBlockedWrites (path : System.FilePath) (action : IO Unit) : IO Unit := do
   let escaped := path.toString.replace "'" "''"
@@ -949,6 +963,33 @@ def checkResumeOwnership (s : Service) : IO Unit := do
     let original := if fresh then c else a
     check (proof.packet.contains original && proof.packet.contains pending && proof.answer.contains name)
       s!"{id} did not continue with its request and pending text"
+  let mine := (← readLines (s.folder / "episodic.jsonl")).filter (LlmHarness.field · "causedBy" == "owner-a")
+  let some last := mine.getLast? | throw (IO.userError "no episode for resumed A")
+  let parent ← IO.ofExcept (last.getObjVal? "parent")
+  let origin ← IO.ofExcept (last.getObjVal? "provenance")
+  check (mine.length ≥ 2 && LlmHarness.field parent "parent_type" == "episode" &&
+    LlmHarness.field origin "session" == first) "resumed episode not appended with latest session"
+  let calls ← IO.ofExcept ((← readJsonFile (s.folder / "state.json")).getObjValAs? (List Json) "calls")
+  let worker := ((calls.find? (LlmHarness.field · "call_id" == "owner-a")).map (LlmHarness.field · "worker")).getD ""
+  check ((origin.getObjVal? "model").toOption == some (if worker == "fast" then Json.str "mock-fast" else Json.null))
+    s!"episode model does not match {worker} profile"
+  -- A session belongs to its harness: after harness.toml links another file, resume starts fresh.
+  discard <| callHTTP s "owner-d" a
+  waitCall s "owner-d" "waiting-input"
+  let (before, _) ← workerProof s "owner-d" true
+  discard <| callHTTP s "owner-d" "" "stop"
+  waitCall s "owner-d" "stopped"
+  let harnesses := s.folder / "harnesses"
+  IO.FS.writeFile (harnesses / "other.toml") (← IO.FS.readFile (harnesses / "mock.toml"))
+  IO.FS.writeFile (harnesses / "harness.toml") "use = \"other.toml\"\n"
+  discard <| callHTTP s "owner-d" "Continue with listing ID D-64. The property address is 9 Elm Court. Return just the listing ID." "follow-up"
+  discard <| callHTTP s "owner-d" "" "resume"
+  waitCall s "owner-d" "succeeded"
+  let (after, _) ← workerProof s "owner-d" true
+  let switched := ((← readLines (s.folder / "episodic.jsonl")).filter (LlmHarness.field · "causedBy" == "owner-d")).getLast?
+  check (after != before && (switched.bind (·.getObjVal? "provenance" |>.toOption)).map (LlmHarness.field · "adapter") == some "other")
+    "resume reused a session from the previously linked harness"
+  IO.FS.writeFile (harnesses / "harness.toml") "use = \"mock.toml\"\n"
   IO.println "PASS resume ownership: A reused its thread after B; sessionless C started fresh with pending text"
 
 def demoBrain (source reply : String) : String :=
@@ -959,9 +1000,6 @@ def demoBrain (source reply : String) : String :=
       "  if m == \"autoReply\"",
       "    then putStr (show " ++ (toJson reply).compress ++ ")",
       "    else L.putStr (encode (defaultBrain (T.pack m) input))"])
-def readLines (p : System.FilePath) : IO (List Json) := do
-  let content ← IO.FS.readFile p
-  ((content.splitOn "\n").filter (!·.trimAscii.isEmpty)).mapM (fun line => IO.ofExcept (Json.parse line))
 
 def checkReview (s : Service) : IO Unit := do
   let target := s.folder / "brain.hs"
@@ -1028,6 +1066,9 @@ def checkMemoryRoundTrip (s : Service) : IO Unit := do
   let some episode := logged | throw (IO.userError "no episode for remember")
   let value ← IO.ofExcept (episode.getObjVal? "value")
   check ((← IO.ofExcept (value.getObjValAs? (List String) "tags")) == ["review","leasing"]) "lost episode tags"
+  let origin ← IO.ofExcept (episode.getObjVal? "provenance")
+  check (LlmHarness.field origin "adapter" == "mock" && LlmHarness.field origin "model" == "mock-fast" &&
+    LlmHarness.field origin "session" == proof.session) "episode provenance lacks adapter, model or session"
   let expectations ← IO.ofExcept (fromJson? (← readJsonFile (s.folder / "anticipatory.json")) : Except String (List Json))
   let some e := expectations.find? (fun j => LlmHarness.field j "id" == "future-lease")
     | throw (IO.userError "no saved expectation")

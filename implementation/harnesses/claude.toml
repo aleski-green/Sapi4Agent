@@ -1,0 +1,52 @@
+# Production harness for Claude Code in print mode. The prompt is sent on stdin.
+# Not yet run against a live CLI: verify with the external adapter run before relying on it.
+port = 8170
+executable = "claude"
+executableEnv = "SAPI_CLAUDE"
+
+[harness]
+newArgs = ["-p", "--output-format", "stream-json", "--verbose", "--model", "{model}", "{flags}"]
+resumeArgs = ["-p", "--output-format", "stream-json", "--verbose", "--model", "{model}", "{flags}", "--resume", "{session}"]
+typePath = "type"
+sessionEvent = "system"
+sessionPath = "session_id"
+progressEvent = "assistant"
+progressPath = "message.stop_reason"
+replyEvent = "result"
+replyKindPath = "subtype"
+replyKind = "success"
+replyPath = "result"
+
+[modes]
+read-only = ["--allowedTools", "Read,Grep,Glob"]
+workspace-write = ["--permission-mode", "acceptEdits"]
+yolo = ["--dangerously-skip-permissions"]
+
+[profiles.fast]
+model = "sonnet"
+mode = "read-only"
+
+[profiles.slow]
+model = "opus"
+mode = "read-only"
+
+[profiles.do]
+model = "sonnet"
+mode = "workspace-write"
+
+[profiles.code]
+model = "opus"
+mode = "read-only"
+
+[profiles.judge]
+model = "opus"
+mode = "read-only"
+
+[review]
+everyHours = 24
+latestRelevant = 10
+
+[events]
+leaseMs = 60000
+attemptLimit = 3
+retryMs = 1000

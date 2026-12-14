@@ -1,0 +1,2 @@
+# Links the complete harness file this agent uses. Switch by changing the file name.
+use = "claude.toml"
