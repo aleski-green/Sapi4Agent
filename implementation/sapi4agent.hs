@@ -339,7 +339,14 @@ withScratch action = do
   tmp <- getTemporaryDirectory
   n <- fresh
   let path = tmp </> ("sapi4agent-"++T.unpack n)
-  E.bracket (createDirectory path >> pure path) removePathForcibly action
+      retryLimit = 24 :: Int
+      initialDelayMicros = 17000
+      maximumDelayMicros = 200000
+      cleanup attempt directory = E.catch (removePathForcibly directory) $ \(err::E.IOException) ->
+        if os=="mingw32" && attempt<retryLimit && (isPermissionError err || isAlreadyInUseError err)
+        then threadDelay (min maximumDelayMicros (initialDelayMicros*(attempt+1))) >> cleanup (attempt+1) directory
+        else E.throwIO err
+  E.bracket (createDirectory path >> pure path) (cleanup 0) action
 
 data Runtime = RT { folder, scratch :: FilePath,
   cache :: MVar (FilePath,B.ByteString,Command), store :: MVar Store,

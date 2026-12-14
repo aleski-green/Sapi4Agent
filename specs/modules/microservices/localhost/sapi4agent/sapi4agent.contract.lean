@@ -288,7 +288,11 @@ inductive BrainReviewAction where
   deriving DecidableEq
 
 /- Three total candidates, including the first. Invalid executable contracts
-   never enter judge. Failed verification can request a corrected candidate. -/
+   never enter judge. Failed verification can request a corrected candidate.
+   Transient Windows permission/in-use failures when removing scratch files
+   receive bounded cleanup retries within the same candidate attempt. A cleanup
+   that succeeds within that bound must not consume another candidate attempt;
+   persistent cleanup failures still propagate. The candidate limit stays three. -/
 @[reducible] def BrainReviewNext (attempt : CandidateAttempt) (checked approved : Bool)
     (action : BrainReviewAction) : Prop :=
   action = if attempt = 0 || attempt > 3 then .stop

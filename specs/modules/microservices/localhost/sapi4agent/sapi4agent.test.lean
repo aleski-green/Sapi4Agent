@@ -1148,7 +1148,22 @@ def checkPeriodicRetryAndUpdate (s : Service) : IO Unit := do
   check (source.contains marker) "cannot instrument needUpdate policy"
   let active := source.replace marker (marker ++ "if method == \"needUpdate\" then Bool False else ")
   IO.FS.writeFile sourcePath active
-  IO.FS.writeFile (s.folder / "candidate.hs") (active ++ "\n-- reject revision\n")
+  -- Hold the first candidate executable across contract-verification cleanup.
+  -- The candidate only coordinates the OS fixture; assertions stay in Lean.
+  let executableMarker := s.folder / "cleanup-executable"
+  let lockedMarker := s.folder / "cleanup-locked"
+  let executableLiteral := (toJson executableMarker.toString).compress
+  let temporaryLiteral := (toJson (executableMarker.toString ++ ".tmp")).compress
+  let lockedLiteral := (toJson lockedMarker.toString).compress
+  let handshake := "  [m] <- getArgs\n  when (m == \"needUpdate\") $ do\n" ++
+    "    seen <- doesFileExist " ++ executableLiteral ++ "\n    unless seen $ do\n" ++
+    "      executable <- getExecutablePath\n      writeFile " ++ temporaryLiteral ++ " executable\n" ++
+    "      renameFile " ++ temporaryLiteral ++ " " ++ executableLiteral ++ "\n" ++
+    "      let awaitLock = do\n            locked <- doesFileExist " ++ lockedLiteral ++
+    "\n            unless locked (threadDelay 10000 >> awaitLock)\n      awaitLock"
+  check (active.contains "  [m] <- getArgs") "cannot instrument candidate cleanup fixture"
+  IO.FS.writeFile (s.folder / "candidate.hs")
+    ((if System.Platform.isWindows then active.replace "  [m] <- getArgs" handshake else active) ++ "\n-- reject revision\n")
   let oldReview ← readJsonFile (s.folder / "review.json")
   let cursor ← IO.ofExcept (oldReview.getObjValAs? Nat "cursor")
   IO.FS.writeFile (s.folder / "review.json") ((oldReview.setObjVal! "dueAt" (toJson (0 : Nat))).compress)
@@ -1169,6 +1184,19 @@ def checkPeriodicRetryAndUpdate (s : Service) : IO Unit := do
   let restarted ← readJsonFile (s.folder / "review.json")
   check ((restarted.getObjVal? "pending").toOption == (pending.getObjVal? "pending").toOption)
     "restart recaptured pending periodic packet"
+  let cleanupLock ← IO.asTask (prio := .dedicated) do
+    unless System.Platform.isWindows do
+      IO.println "SKIP Windows executable-lock fixture on non-Windows host"
+      return
+    check (← TestEnv.waitFor 120000 executableMarker.pathExists) "candidate never announced compiled executable"
+    let executable := System.FilePath.mk (← IO.FS.readFile executableMarker)
+    let objectFile := (executable.parent.getD s.folder) / "Main.o"
+    check (← objectFile.pathExists) "compiled object missing before cleanup fixture"
+    withBlockedWrites executable do
+      IO.FS.writeFile lockedMarker "locked"
+      check (← TestEnv.waitFor 30000 (not <$> objectFile.pathExists)) "scratch cleanup never started under executable lock"
+      IO.FS.writeFile (s.folder / "cleanup-started") "compiled object removed while executable handle held"
+      IO.sleep 500
   IO.FS.writeFile (s.folder / "allow-valid") ""
   let finished ← TestEnv.waitFor 240000 do
     let history ← readLines stats
@@ -1177,10 +1205,16 @@ def checkPeriodicRetryAndUpdate (s : Service) : IO Unit := do
     return history.any (fun e => LlmHarness.field e "kind" == "periodic" && LlmHarness.field e "decision" == "requestUpdate") &&
       calls.any (fun c => (LlmHarness.field c "call_id").startsWith "review-" && LlmHarness.field c "state" == "failed")
   check finished "grounded recommendation did not queue and review brain coding despite needUpdate false"
+  discard (IO.ofExcept cleanupLock.get)
   let history ← readLines stats
   let candidates := history.filter (fun e => LlmHarness.field e "kind" == "candidate")
+  let store ← readJsonFile (s.folder / "state.json")
+  let calls ← IO.ofExcept (store.getObjValAs? (List Json) "calls")
+  let reviewCalls := calls.filter (fun c => (LlmHarness.field c "call_id").startsWith "review-")
+  let outcomes := reviewCalls.map fun c => Json.mkObj
+    (["call_id","state","result","session"].map fun k => (k,LlmHarness.get c k))
   check (candidates.length == 3 && candidates.all (fun c => LlmHarness.field c "verdict" == "criticize"))
-    "periodic candidate retry budget or rejected history differs"
+    s!"periodic candidate retry budget or rejected history differs: expected 3 criticize; actual count={candidates.length}, verdicts={candidates.map (fun c => LlmHarness.field c "verdict")}, calls={(toJson outcomes).compress}"
   check ((← IO.FS.readFile sourcePath) == active) "rejected periodic candidate activated"
   let coding ← readLines (s.folder / "llmharness-code.jsonl")
   check (coding.length == 3 && coding.all (fun c => (c.getObjValAs? Bool "resumed").toOption == some false))
@@ -1384,6 +1418,18 @@ def runtimeCheck (port : UInt16) (cmd : System.FilePath) : IO UInt32 := do
       check rejected "startup accepted brain without executable contract"
       IO.println "PASS runtime initialization: persisted required brain, preserved restart, rejected missing and invalid brain"
       return 0
+    catch err =>
+      halt s
+      let mut evidence : List (String × Json) := [("error",toJson err.toString)]
+      for name in ["state.json","review.json","brain_stat.jsonl","brain.hs","candidate.hs",
+          "llmharness-code.jsonl","llmharness-judge.jsonl","judge.jsonl","cleanup-executable","cleanup-locked","cleanup-started"] do
+        let path := folder / name
+        if ← path.pathExists then
+          evidence := evidence ++ [(name,toJson (← IO.FS.readFile path))]
+      let artifact := System.FilePath.mk (folder.toString ++ ".failure.json")
+      IO.FS.writeFile artifact (Json.mkObj evidence).compress
+      IO.eprintln s!"runtime failure evidence: {artifact}"
+      throw err
     finally halt s
 def run (args : List String) : IO UInt32 := do
   if let ["--mock",role] := args then return ← LlmHarness.mock role none
