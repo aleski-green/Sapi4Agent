@@ -17,7 +17,215 @@
 <p>Use the simulated suite by default. Run the same six scenarios with the real adapter only when explicitly requested and after the simulated checks pass. The <a href="../README.md">test instructions</a> describe the commands and the witness file used to check each worker turn.</p></section>
 <section id="source"><h2>Source and fixtures</h2><section class="widget"><header><a href="../modules/microservices/localhost/sapi4agent/sapi4agent.test.lean">sapi4agent.test.lean</a><button type="button" data-copy="source0">Copy</button></header><pre><code id="source0">import &#171;sapi4agent.contract&#187;
 import TestEnv
-import &#171;sapi4agent.llmharness&#187;
+namespace LlmHarness
+open Lean
+
+def fixtureDir : System.FilePath := &quot;modules/microservices/localhost/sapi4agent/fixtures/sapi4agent&quot;
+
+def field (j : Json) (k : String) : String := (j.getObjValAs? String k).toOption.getD &quot;&quot;
+
+structure Proof where
+  session : String
+  packet : String
+  answer : String
+
+def inspect (rows : List Json) (generation : Nat) (role request : String) (fresh : Bool) :
+    Except String Proof := do
+  let turns := rows.filter fun row =&gt;
+    (row.getObjValAs? Nat &quot;generation&quot;).toOption == some generation &amp;&amp;
+    field row &quot;role&quot; == role &amp;&amp; field row &quot;request&quot; == request
+  let some row := turns.getLast? | throw s!&quot;missing mock {role} turn for {request}&quot;
+  let sid := field row &quot;session&quot;
+  let input := field row &quot;packet&quot;
+  let reply := field row &quot;reply&quot;
+  let resumed ← row.getObjValAs? Bool &quot;resumed&quot;
+  if sid.isEmpty || input.isEmpty || reply.isEmpty || (fresh &amp;&amp; resumed) then
+    throw s!&quot;incomplete or unexpectedly resumed mock {role} turn&quot;
+  return ⟨sid,input,reply⟩
+
+def proveTurn (folder : System.FilePath) (generation : Nat) (id role : String)
+    (fresh : Bool) : IO Proof := do
+  let state ← IO.ofExcept (Json.parse (← IO.FS.readFile (folder / &quot;state.json&quot;)))
+  let calls ← IO.ofExcept (state.getObjValAs? (List Json) &quot;calls&quot;)
+  let some call := calls.find? (fun c =&gt; field c &quot;call_id&quot; == id) | throw (IO.userError s!&quot;unknown call {id}&quot;)
+  let raw ← IO.FS.readFile (folder / s!&quot;llmharness-{role}.jsonl&quot;)
+  let rows ← (raw.splitOn &quot;\n&quot; |&gt;.filter (!&#183;.trimAscii.isEmpty)).mapM (fun l =&gt; IO.ofExcept (Json.parse l))
+  IO.ofExcept (inspect rows generation role (field call &quot;request&quot;) fresh)
+
+private def get (j : Json) (k : String) := (j.getObjVal? k).toOption.getD Json.null
+private def rows (j : Json) := j.getArr?.toOption.getD #[]
+private def first (j : Json) := (rows j)[0]?.getD Json.null
+
+private def logFile (role : String) : System.FilePath := s!&quot;llmharness-{role}.jsonl&quot;
+
+private def appendLine (file : System.FilePath) (line : String) : IO Unit :=
+  IO.FS.withFile file .append fun h =&gt; h.putStrLn line
+
+private def record (role session : String) (resumed : Bool) (payload reply : String) (task : Json) : IO Unit := do
+  let gen := (← IO.getEnv &quot;SAPI_TEST_GENERATION&quot;).bind String.toNat?
+  let req := field (if role == &quot;judge&quot; then task else get task &quot;packet&quot;) &quot;request&quot;
+  appendLine (logFile role) (json% {generation: $(gen.getD 0), role: $role, session: $session,
+    resumed: $resumed, request: $req, packet: $payload, reply: $reply}).compress
+
+private def emit (event : Json) : IO Unit := do
+  let out ← IO.getStdout
+  out.putStrLn event.compress
+  out.flush
+
+private def preference (instruction : String) :=
+  json% {kind: &quot;preferences&quot;, id: &quot;listing-address&quot;, value: {appliesTo: &quot;listing forms&quot;, instruction: $instruction}}
+
+private def candidate (entry : Json) (updates : List Json := []) :=
+  json% {result: &quot;submitted&quot;, updates: $updates, candidate: $entry}
+
+private def codeReply (task : Json) (request : String) : IO Json := do
+  if request.contains &quot;brain&quot; then
+    let src ← IO.FS.readFile &quot;candidate.hs&quot;
+    return candidate (json% {kind: &quot;brain&quot;, id: &quot;brain&quot;, value: {source: $src}})
+  let catalog := get task &quot;catalog&quot;
+  if request.contains &quot;procedure&quot; || request.contains &quot;skill&quot; then
+    let old := first (get catalog &quot;skills&quot;)
+    if old != Json.null then
+      let v := get old &quot;value&quot;
+      let steps := (rows (get v &quot;steps&quot;)).pop.push &quot;Start the summary with Review ID.&quot;
+      return candidate (old.setObjVal! &quot;value&quot; (v.setObjVal! &quot;steps&quot; (toJson steps)))
+    return candidate (json% {kind: &quot;skills&quot;, id: &quot;fill-listing-form&quot;, value: {trigger: &quot;listing forms&quot;,
+      steps: [&quot;Match listing ID&quot;,&quot;Use the saved address preference&quot;,&quot;Show both fields&quot;], workedExample: &quot;A-11 uses 16 Oak Lane&quot;}})
+      [preference &quot;Use the property address.&quot;]
+  if request.toLower.contains &quot;app&quot; then
+    let old := first (get catalog &quot;sapps&quot;)
+    if old != Json.null then
+      let v := get old &quot;value&quot;
+      return candidate (old.setObjVal! &quot;value&quot; (v.setObjVal! &quot;html&quot; (toJson (field v &quot;html&quot; ++ &quot;&lt;label&gt;Missing address&lt;/label&gt;&quot;))))
+    return candidate (json% {kind: &quot;sapps&quot;, id: &quot;form-review&quot;, value: {purpose: &quot;review forms&quot;, html: &quot;&lt;h1&gt;Listing Review&lt;/h1&gt;&quot;}})
+  throw (IO.userError &quot;unknown code fixture&quot;)
+
+private def judgeReply (task : Json) (request : String) : IO Json := do
+  if field (get task &quot;candidate&quot;) &quot;kind&quot; != &quot;brain&quot; then return json% {verdict: &quot;approve&quot;}
+  appendLine &quot;judge.jsonl&quot; task.compress
+  let stale := request.contains &quot;stale revision&quot; &amp;&amp; !(← System.FilePath.pathExists &quot;outside-edit&quot;)
+  if stale then
+    appendLine &quot;brain.hs&quot; &quot;-- external edit&quot;
+    IO.FS.writeFile &quot;outside-edit&quot; &quot;&quot;
+  let verdict := if stale || request.contains &quot;approve revision&quot; then &quot;approve&quot; else &quot;criticize&quot;
+  return json% {verdict: $verdict, rationale: &quot;controlled review&quot;}
+
+private def listingId (text : String) : IO String := do
+  for word in text.splitOn &quot; &quot; do
+    let [tag,tail] := word.splitOn &quot;-&quot; | continue
+    let digits := String.ofList (tail.toList.takeWhile Char.isDigit)
+    if !tag.isEmpty &amp;&amp; tag.toList.all Char.isUpper &amp;&amp; !digits.isEmpty then return tag ++ &quot;-&quot; ++ digits
+  throw (IO.userError &quot;missing fixture identifier&quot;)
+
+private def afterLabel (text label : String) : IO String := do
+  let some tail := (text.splitOn label)[1]? | throw (IO.userError s!&quot;missing {label}&quot;)
+  return ((tail.splitOn &quot;.&quot;).headD &quot;&quot;).trimAscii.toString
+
+private def ordinary (ctx : Json) : IO (String &#215; Json) := do
+  let req := field ctx &quot;request&quot;
+  let pending := (ctx.getObjValAs? (List String) &quot;pending&quot;).toOption.getD []
+  let empty := Json.mkObj []
+  if !pending.isEmpty then return (← listingId (String.intercalate &quot; &quot; pending), empty)
+  if req.toLower.contains &quot;wait for&quot; then return (&quot;Waiting for the listing ID&quot;, json% {needsInput: true})
+  if req.contains &quot;contact card&quot; then return (← afterLabel req &quot;for &quot;, empty)
+  if req.contains &quot;Property address &quot; then
+    let rules := rows (get ctx &quot;preferences&quot;)
+    let other := req.toLower.contains &quot;this form only&quot; || rules.any (fun r =&gt; (field (get r &quot;value&quot;) &quot;instruction&quot;).contains &quot;correspondence&quot;)
+    let addr ← afterLabel req (if other then &quot;Correspondence address &quot; else &quot;Property address &quot;)
+    let revised := (rows (get ctx &quot;skills&quot;)).any fun r =&gt; (get (get r &quot;value&quot;) &quot;steps&quot;).compress.contains &quot;Review ID&quot;
+    let label := if revised then &quot;Review ID&quot; else &quot;Listing ID&quot;
+    return (s!&quot;{label}: {← listingId req}\nAddress: {addr}&quot;, empty)
+  if req.contains &quot;From now on&quot; then return (&quot;Saved&quot;,json% {updates: $([preference &quot;Use the correspondence address.&quot;])})
+  if req.contains &quot;hypothesis&quot; then
+    return (&quot;recorded&quot;, json% {tags: [&quot;review&quot;,&quot;leasing&quot;], updates: [{kind: &quot;anticipatory&quot;, id: &quot;future-lease&quot;,
+      value: {kind: &quot;hypothesis&quot;, meaning: &quot;Lease renewal is likely&quot;, relevance: {kind: &quot;window&quot;,
+        fromMs: 4000000000000, untilMs: 4100000000000}, due: 4090000000000}}]})
+  return (← listingId req, empty)
+
+private def packetJson (s : String) := Json.parse (((s.trimAscii.toString.splitOn &quot;\n&quot;).getLast?).getD &quot;&quot;)
+
+def mock (role : String) (saved : Option String) : IO UInt32 := do
+  let payload ← (← IO.getStdin).readToEnd
+  let task ← IO.ofExcept (packetJson payload)
+  let path := logFile role
+  let old ← if ← path.pathExists then IO.FS.lines path else pure #[]
+  let generation := (← IO.getEnv &quot;SAPI_TEST_GENERATION&quot;).getD &quot;0&quot;
+  let sid := saved.getD s!&quot;{role}-{generation}-{old.size+1}&quot;
+  if saved.isSome &amp;&amp; !old.any (fun l =&gt; (Json.parse l).toOption.any fun j =&gt; field j &quot;session&quot; == sid) then
+    throw (IO.userError &quot;unknown fixture session&quot;)
+  emit (json% {event: &quot;session&quot;, session: $sid})
+  emit (json% {event: &quot;progress&quot;, message: &quot;Processing request&quot;})
+  let ctx := get task &quot;packet&quot;
+  let reply ← if role == &quot;judge&quot; then pure (← judgeReply task (field task &quot;request&quot;)).compress
+    else if role == &quot;code&quot; then pure (← codeReply task (field ctx &quot;request&quot;)).compress
+    else do
+      let (text,metadata) ← ordinary ctx
+      pure (text ++ &quot;\n---SAPI-METADATA---\n&quot; ++ metadata.compress)
+  record role sid saved.isSome payload reply task
+  emit (json% {event: &quot;reply&quot;, text: $reply})
+  return 0
+
+private def toml (path : System.FilePath) : IO Json := do
+  let ctx := Lean.Parser.mkInputContext (← IO.FS.readFile path) path.toString
+  let .ok t ← (Lake.Toml.loadToml ctx).toBaseIO | throw (IO.userError s!&quot;invalid adapter {path}&quot;)
+  return TestEnv.jsonOf (.table .missing t)
+
+private def nested (j : Json) (path : String) := (path.splitOn &quot;.&quot;).foldl get j
+
+def observe (role mode cmd : String) (args : List String) : IO UInt32 := do
+  let h := get (← toml &quot;connect.toml&quot;) &quot;harness&quot;
+  let input ← (← IO.getStdin).readToEnd
+  let task ← IO.ofExcept (packetJson input)
+  let (stdin,child) ← (← IO.Process.spawn {cmd, args := args.toArray, stdin := .piped, stdout := .piped}).takeStdin
+  let writing ← IO.asTask (prio := .dedicated) (stdin.putStr input *&gt; stdin.flush)
+  let out ← IO.getStdout
+  let mut sid := &quot;&quot;
+  let mut reply := &quot;&quot;
+  repeat
+    let line ← child.stdout.getLine
+    if line.isEmpty then break
+    out.putStr line
+    out.flush
+    let .ok event := Json.parse line | continue
+    let read := fun k =&gt; ((nested event (field h k)).getStr?).toOption.getD &quot;&quot;
+    let kind := read &quot;typePath&quot;
+    if kind == field h &quot;sessionEvent&quot; then sid := read &quot;sessionPath&quot;
+    if kind == field h &quot;replyEvent&quot; &amp;&amp; ((field h &quot;replyKindPath&quot;).isEmpty || read &quot;replyKindPath&quot; == field h &quot;replyKind&quot;) then
+      reply := read &quot;replyPath&quot;
+  let status ← child.wait
+  IO.ofExcept writing.get
+  if status == 0 &amp;&amp; !sid.isEmpty &amp;&amp; !reply.isEmpty then record role sid (mode == &quot;resume&quot;) input reply task
+  return status
+
+def seed (folder : System.FilePath) (allowExternal := false) : IO Unit := do
+  let runner ← IO.FS.realPath (fixtureDir.parent.get!.parent.get! / &quot;sapi4agent.test.lean&quot;)
+  let lean ← IO.appPath
+  let dest := folder / &quot;connect.toml&quot;
+  if !allowExternal then
+    let profile ← IO.FS.readFile (fixtureDir / &quot;connect.toml&quot;)
+    IO.FS.writeFile dest ((profile.replace &quot;\&quot;lean\&quot;&quot; (toJson lean.toString).compress).replace &quot;\&quot;runner\&quot;&quot; (toJson runner.toString).compress)
+    return
+  let some path ← IO.getEnv &quot;SAPI_TEST_CONNECT&quot; | throw (IO.userError &quot;--real-suite requires an explicit SAPI_TEST_CONNECT adapter&quot;)
+  let cfg ← toml path
+  let h := get cfg &quot;harness&quot;
+  let cmd := ((← IO.getEnv (field cfg &quot;executableEnv&quot;)).getD (field cfg &quot;executable&quot;))
+  let mut result := #[]
+  let mut tableName := &quot;&quot;
+  for line in (← IO.FS.readFile path).splitOn &quot;\n&quot; do
+    let clean := line.trimAscii.toString
+    if clean.startsWith &quot;[&quot; then tableName := clean
+    let key := ((clean.splitOn &quot;=&quot;).headD &quot;&quot;).trimAscii.toString
+    if tableName == &quot;&quot; &amp;&amp; key == &quot;executableEnv&quot; then continue
+    if tableName == &quot;&quot; &amp;&amp; key == &quot;executable&quot; then result := result.push (&quot;executable = &quot; ++ (toJson lean.toString).compress)
+    else if tableName == &quot;[harness]&quot; &amp;&amp; [&quot;newArgs&quot;,&quot;resumeArgs&quot;].contains key then
+      let original ← IO.ofExcept (h.getObjValAs? (List String) key)
+      let mode := if key == &quot;newArgs&quot; then &quot;new&quot; else &quot;resume&quot;
+      let argv := [&quot;--run&quot;,runner.toString,&quot;--observe&quot;,&quot;{role}&quot;,mode,cmd] ++ original
+      result := result.push (key ++ &quot; = &quot; ++ (toJson argv).compress)
+    else result := result.push line
+  IO.FS.writeFile dest (String.intercalate &quot;\n&quot; result.toList)
+
+end LlmHarness
 
 namespace SapiTests
 open Lean sapi4agent
@@ -289,8 +497,95 @@ def config : Config := ⟨⟨&quot;lean&quot;,#[&quot;--run&quot;,&quot;runner&q
 def pref : Entry Preference := ⟨&quot;listing-address&quot;,⟨.sapi,&quot;sapi-a&quot;⟩,⟨1,by decide⟩,some &quot;teach&quot;,
   ⟨&quot;listing forms&quot;,&quot;property address&quot;⟩⟩
 
+/- Executable model checks; pulse and hooks runtime acceptance is pending. -/
+def scheduledReminder : TriggerEvent := {
+  id := &quot;reminder-1&quot;, parent := ⟨.sapi,&quot;self&quot;⟩,
+  payload := .reminderDue &quot;reminder-1&quot;,
+  createdAt := 0, updatedAt := 0, nextRetryAt := some 40500000 }
+
+def claimedReminder : TriggerEvent := {
+  scheduledReminder with status := .processing, nextRetryAt := none, attemptCount := 1, attemptId := some &quot;attempt-1&quot;, startedAt := some 40500000, heartbeatAt := some 40500000, updatedAt := 40500000, leaseUntil := some 40560000 }
+
+/- Brain lifecycle contract examples. Haskell initialization is pending. -/
+def initialBrainRevision : BrainRevision := ⟨&quot;initial&quot;,&quot;initial agent policy&quot;⟩
+def learnedBrainRevision : BrainRevision := ⟨&quot;learned&quot;,&quot;agent-maintained policy&quot;⟩
+def passingBrainChecks : BrainVerification := requiredBrainMethods.map (&#183;,true)
 def offline : IO UInt32 := do
   LSpec.lspecMain (do
+    it &quot;initialization creates and verifies the first required brain&quot; do
+      LSpec.expect (decide (BrainInitialized initialBrainRevision passingBrainChecks 1 (.ready initialBrainRevision) ∧
+        &#172; BrainInitialized initialBrainRevision passingBrainChecks 0 (.ready initialBrainRevision))) &quot;required initialization&quot;
+    it &quot;all twelve executable methods are required&quot; do
+      let missing := passingBrainChecks.filter (fun c =&gt; c.1 != .pulse)
+      let rejected := passingBrainChecks.map (fun c =&gt; if c.1 == .callSolver then (c.1,false) else c)
+      LSpec.expect (executableContractPassed passingBrainChecks &amp;&amp;
+        !executableContractPassed missing &amp;&amp; !executableContractPassed rejected &amp;&amp;
+        !executableContractPassed []) &quot;executable coverage&quot;
+    it &quot;failed initialization cannot expose a ready fallback&quot; do
+      LSpec.expect (decide (BrainInitialized initialBrainRevision [] 1 (.failed &quot;contract failed&quot;) ∧
+        &#172; BrainInitialized initialBrainRevision [] 1 (.ready initialBrainRevision))) &quot;initialization failure&quot;
+    it &quot;restart preserves the maintained brain and never rewrites the template&quot; do
+      LSpec.expect (decide (BrainRestarted (.present learnedBrainRevision) passingBrainChecks 0 (.ready learnedBrainRevision) ∧
+        &#172; BrainRestarted (.present learnedBrainRevision) passingBrainChecks 1 (.ready initialBrainRevision))) &quot;restart policy&quot;
+    it &quot;missing or invalid established brain reports failure&quot; do
+      LSpec.expect (decide (BrainRestarted .missing [] 0 (.failed &quot;missing brain.hs&quot;) ∧
+        BrainRestarted (.present learnedBrainRevision) [] 0 (.failed &quot;invalid brain.hs&quot;) ∧
+        &#172; BrainRestarted .missing [] 0 (.ready initialBrainRevision) ∧
+        &#172; BrainRestarted (.present learnedBrainRevision) [] 0 (.ready initialBrainRevision))) &quot;no regeneration&quot;
+    it &quot;policy dispatch invokes only the active brain&quot; do
+      LSpec.expect (decide (BrainPolicyOnly (.ready learnedBrainRevision) (.invokeActive &quot;learned&quot;) 1 ∧
+        &#172; BrainPolicyOnly (.ready learnedBrainRevision) (.invokeActive &quot;initial&quot;) 1 ∧
+        BrainPolicyOnly (.failed &quot;unavailable&quot;) .rejectUnavailable 0)) &quot;policy ownership&quot;
+    it &quot;rejected invalid and stale upgrades retain the verified revision&quot; do
+      LSpec.expect (decide (BrainUpgrade initialBrainRevision learnedBrainRevision passingBrainChecks false true initialBrainRevision ∧
+        BrainUpgrade initialBrainRevision learnedBrainRevision [] true true initialBrainRevision ∧
+        BrainUpgrade initialBrainRevision learnedBrainRevision passingBrainChecks true false initialBrainRevision)) &quot;upgrade rejection&quot;
+    it &quot;approved verified upgrade activates exactly the candidate&quot; do
+      LSpec.expect (decide (BrainUpgrade initialBrainRevision learnedBrainRevision passingBrainChecks true true learnedBrainRevision ∧
+        &#172; BrainUpgrade initialBrainRevision learnedBrainRevision passingBrainChecks true true initialBrainRevision)) &quot;upgrade activation&quot;
+    it &quot;11:15 reminder becomes eligible using pulse time&quot; do
+      LSpec.expect (decide (&#172; EventEligible 40499999 scheduledReminder ∧ EventEligible 40500000 scheduledReminder)) &quot;due time&quot;
+    it &quot;ignore, defer and direct reply launch no LLM&quot; do
+      LSpec.expect (decide (NoWake .ignore 0 ∧ &#172; NoWake .ignore 1 ∧
+        NoWake (.defer 40600000) 0 ∧ &#172; NoWake (.defer 40600000) 1 ∧
+        NoWake (.act (.autoReply &quot;reminder&quot;)) 0)) &quot;wake policy&quot;
+    it &quot;sapp event carries app, hook and record identity&quot; do
+      let event := {scheduledReminder with id := &quot;app-event&quot;, parent := ⟨.sapp,&quot;review-app&quot;⟩, payload := .sappReasoningRequested &quot;review-app&quot; &quot;new-forms&quot; [&quot;form-1&quot;]}
+      LSpec.expect (decide (EventEligible 40500000 event ∧ event.parent.parent_id = &quot;review-app&quot;)) &quot;hook event&quot;
+    it &quot;claim records processing before another pulse can claim&quot; do
+      LSpec.expect (decide (Claimed 40500000 &quot;attempt-1&quot; scheduledReminder claimedReminder ∧
+        &#172; EventEligible 40500001 claimedReminder)) &quot;claim lifecycle&quot;
+    it &quot;heartbeat extends the matching unexpired attempt&quot; do
+      let renewed := {claimedReminder with heartbeatAt := some 40550000, updatedAt := 40550000, leaseUntil := some 40610000}
+      LSpec.expect (decide (Heartbeat 40550000 &quot;attempt-1&quot; claimedReminder renewed ∧
+        &#172; Heartbeat 40550000 &quot;old-attempt&quot; claimedReminder renewed ∧
+        &#172; MayRetry 40560001 renewed true 3)) &quot;lease renewal&quot;
+    it &quot;expiry requires stopped execution and available retries&quot; do
+      LSpec.expect (decide (MayRetry 40560000 claimedReminder true 3 ∧
+        &#172; MayRetry 40560000 claimedReminder false 3 ∧
+        &#172; MayRetry 40559999 claimedReminder true 3 ∧
+        &#172; MayRetry 40560000 claimedReminder true 1)) &quot;retry gate&quot;
+    it &quot;retry uses a new attempt and rejects late completion&quot; do
+      let pending := {claimedReminder with status := .pending, nextRetryAt := some 40600000}
+      let next := {pending with status := .processing, nextRetryAt := none, attemptCount := 2, attemptId := some &quot;attempt-2&quot;, startedAt := some 40600000, heartbeatAt := some 40600000, updatedAt := 40600000, leaseUntil := some 40660000}
+      LSpec.expect (decide (Claimed 40600000 &quot;attempt-2&quot; pending next ∧
+        &#172; MayFinish next &quot;attempt-1&quot; ∧ MayFinish next &quot;attempt-2&quot;)) &quot;attempt ownership&quot;
+    it &quot;defer retains event until the next eligible time&quot; do
+      let pending := {claimedReminder with status := .pending, updatedAt := 40510000, nextRetryAt := some 40600000, leaseUntil := none}
+      LSpec.expect (decide (Deferred 40510000 40600000 &quot;attempt-1&quot; claimedReminder pending ∧
+        &#172; EventEligible 40599999 pending ∧ EventEligible 40600000 pending)) &quot;defer&quot;
+    it &quot;failure retains identity, error and finish time across restart&quot; do
+      let failed := {claimedReminder with status := .failed, updatedAt := 40560000, finishedAt := some 40560000, lastError := some &quot;timeout&quot;, leaseUntil := none}
+      LSpec.expect (decide (EventFailed 40560000 &quot;attempt-1&quot; &quot;timeout&quot; claimedReminder failed ∧
+        RestartedEvents [failed] [failed] ∧
+        &#172; RestartedEvents [failed] [claimedReminder] ∧ &#172; EventEligible 40600000 failed)) &quot;failed event&quot;
+    it &quot;ignored and completed events have a finish timestamp&quot; do
+      let ignored := {claimedReminder with status := .ignored, updatedAt := 40510000, finishedAt := some 40510000, leaseUntil := none}
+      LSpec.expect (decide (EventFinished 40510000 &quot;attempt-1&quot; .ignored claimedReminder ignored ∧
+        &#172; EventFinished 40510000 &quot;attempt-1&quot; .completed claimedReminder ignored)) &quot;completion&quot;
+    it &quot;attempt counter cannot wrap&quot; do
+      let exhausted := {scheduledReminder with attemptCount := 4294967295}
+      LSpec.expect (decide (&#172; Claimed 40500000 &quot;attempt-1&quot; exhausted claimedReminder)) &quot;counter overflow&quot;
     it &quot;a missing worker turn cannot satisfy the harness check&quot; do
       let actual := LlmHarness.inspect [] 2 &quot;do&quot; &quot;Prepare a listing&quot; true
       LSpec.expect (!actual.isOk) &quot;accepted missing worker evidence&quot;
@@ -544,217 +839,6 @@ def main (args : List String) : IO UInt32 := do
   try SapiTests.run args catch e =&gt; IO.eprintln (toString e); return 1
 
 </code></pre></section>
-<section class="widget"><header><a href="../modules/microservices/localhost/sapi4agent/sapi4agent.llmharness.lean">sapi4agent.llmharness.lean</a><button type="button" data-copy="source1">Copy</button></header><pre><code id="source1">import TestEnv
-
-namespace LlmHarness
-open Lean
-
-def fixtureDir : System.FilePath := &quot;modules/microservices/localhost/sapi4agent/fixtures/sapi4agent&quot;
-
-def field (j : Json) (k : String) : String := (j.getObjValAs? String k).toOption.getD &quot;&quot;
-
-structure Proof where
-  session : String
-  packet : String
-  answer : String
-
-def inspect (rows : List Json) (generation : Nat) (role request : String) (fresh : Bool) :
-    Except String Proof := do
-  let turns := rows.filter fun row =&gt;
-    (row.getObjValAs? Nat &quot;generation&quot;).toOption == some generation &amp;&amp;
-    field row &quot;role&quot; == role &amp;&amp; field row &quot;request&quot; == request
-  let some row := turns.getLast? | throw s!&quot;missing mock {role} turn for {request}&quot;
-  let sid := field row &quot;session&quot;
-  let input := field row &quot;packet&quot;
-  let reply := field row &quot;reply&quot;
-  let resumed ← row.getObjValAs? Bool &quot;resumed&quot;
-  if sid.isEmpty || input.isEmpty || reply.isEmpty || (fresh &amp;&amp; resumed) then
-    throw s!&quot;incomplete or unexpectedly resumed mock {role} turn&quot;
-  return ⟨sid,input,reply⟩
-
-def proveTurn (folder : System.FilePath) (generation : Nat) (id role : String)
-    (fresh : Bool) : IO Proof := do
-  let state ← IO.ofExcept (Json.parse (← IO.FS.readFile (folder / &quot;state.json&quot;)))
-  let calls ← IO.ofExcept (state.getObjValAs? (List Json) &quot;calls&quot;)
-  let some call := calls.find? (fun c =&gt; field c &quot;call_id&quot; == id) | throw (IO.userError s!&quot;unknown call {id}&quot;)
-  let raw ← IO.FS.readFile (folder / s!&quot;llmharness-{role}.jsonl&quot;)
-  let rows ← (raw.splitOn &quot;\n&quot; |&gt;.filter (!&#183;.trimAscii.isEmpty)).mapM (fun l =&gt; IO.ofExcept (Json.parse l))
-  IO.ofExcept (inspect rows generation role (field call &quot;request&quot;) fresh)
-
-private def get (j : Json) (k : String) := (j.getObjVal? k).toOption.getD Json.null
-private def rows (j : Json) := j.getArr?.toOption.getD #[]
-private def first (j : Json) := (rows j)[0]?.getD Json.null
-
-private def logFile (role : String) : System.FilePath := s!&quot;llmharness-{role}.jsonl&quot;
-
-private def appendLine (file : System.FilePath) (line : String) : IO Unit :=
-  IO.FS.withFile file .append fun h =&gt; h.putStrLn line
-
-private def record (role session : String) (resumed : Bool) (payload reply : String) (task : Json) : IO Unit := do
-  let gen := (← IO.getEnv &quot;SAPI_TEST_GENERATION&quot;).bind String.toNat?
-  let req := field (if role == &quot;judge&quot; then task else get task &quot;packet&quot;) &quot;request&quot;
-  appendLine (logFile role) (json% {generation: $(gen.getD 0), role: $role, session: $session,
-    resumed: $resumed, request: $req, packet: $payload, reply: $reply}).compress
-
-private def emit (event : Json) : IO Unit := do
-  let out ← IO.getStdout
-  out.putStrLn event.compress
-  out.flush
-
-private def preference (instruction : String) :=
-  json% {kind: &quot;preferences&quot;, id: &quot;listing-address&quot;, value: {appliesTo: &quot;listing forms&quot;, instruction: $instruction}}
-
-private def candidate (entry : Json) (updates : List Json := []) :=
-  json% {result: &quot;submitted&quot;, updates: $updates, candidate: $entry}
-
-private def codeReply (task : Json) (request : String) : IO Json := do
-  if request.contains &quot;brain&quot; then
-    let src ← IO.FS.readFile &quot;candidate.hs&quot;
-    return candidate (json% {kind: &quot;brain&quot;, id: &quot;brain&quot;, value: {source: $src}})
-  let catalog := get task &quot;catalog&quot;
-  if request.contains &quot;procedure&quot; || request.contains &quot;skill&quot; then
-    let old := first (get catalog &quot;skills&quot;)
-    if old != Json.null then
-      let v := get old &quot;value&quot;
-      let steps := (rows (get v &quot;steps&quot;)).pop.push &quot;Start the summary with Review ID.&quot;
-      return candidate (old.setObjVal! &quot;value&quot; (v.setObjVal! &quot;steps&quot; (toJson steps)))
-    return candidate (json% {kind: &quot;skills&quot;, id: &quot;fill-listing-form&quot;, value: {trigger: &quot;listing forms&quot;,
-      steps: [&quot;Match listing ID&quot;,&quot;Use the saved address preference&quot;,&quot;Show both fields&quot;], workedExample: &quot;A-11 uses 16 Oak Lane&quot;}})
-      [preference &quot;Use the property address.&quot;]
-  if request.toLower.contains &quot;app&quot; then
-    let old := first (get catalog &quot;sapps&quot;)
-    if old != Json.null then
-      let v := get old &quot;value&quot;
-      return candidate (old.setObjVal! &quot;value&quot; (v.setObjVal! &quot;html&quot; (toJson (field v &quot;html&quot; ++ &quot;&lt;label&gt;Missing address&lt;/label&gt;&quot;))))
-    return candidate (json% {kind: &quot;sapps&quot;, id: &quot;form-review&quot;, value: {purpose: &quot;review forms&quot;, html: &quot;&lt;h1&gt;Listing Review&lt;/h1&gt;&quot;}})
-  throw (IO.userError &quot;unknown code fixture&quot;)
-
-private def judgeReply (task : Json) (request : String) : IO Json := do
-  if field (get task &quot;candidate&quot;) &quot;kind&quot; != &quot;brain&quot; then return json% {verdict: &quot;approve&quot;}
-  appendLine &quot;judge.jsonl&quot; task.compress
-  let stale := request.contains &quot;stale revision&quot; &amp;&amp; !(← System.FilePath.pathExists &quot;outside-edit&quot;)
-  if stale then
-    appendLine &quot;brain.hs&quot; &quot;-- external edit&quot;
-    IO.FS.writeFile &quot;outside-edit&quot; &quot;&quot;
-  let verdict := if stale || request.contains &quot;approve revision&quot; then &quot;approve&quot; else &quot;criticize&quot;
-  return json% {verdict: $verdict, rationale: &quot;controlled review&quot;}
-
-private def listingId (text : String) : IO String := do
-  for word in text.splitOn &quot; &quot; do
-    let [tag,tail] := word.splitOn &quot;-&quot; | continue
-    let digits := String.ofList (tail.toList.takeWhile Char.isDigit)
-    if !tag.isEmpty &amp;&amp; tag.toList.all Char.isUpper &amp;&amp; !digits.isEmpty then return tag ++ &quot;-&quot; ++ digits
-  throw (IO.userError &quot;missing fixture identifier&quot;)
-
-private def afterLabel (text label : String) : IO String := do
-  let some tail := (text.splitOn label)[1]? | throw (IO.userError s!&quot;missing {label}&quot;)
-  return ((tail.splitOn &quot;.&quot;).headD &quot;&quot;).trimAscii.toString
-
-private def ordinary (ctx : Json) : IO (String &#215; Json) := do
-  let req := field ctx &quot;request&quot;
-  let pending := (ctx.getObjValAs? (List String) &quot;pending&quot;).toOption.getD []
-  let empty := Json.mkObj []
-  if !pending.isEmpty then return (← listingId (String.intercalate &quot; &quot; pending), empty)
-  if req.toLower.contains &quot;wait for&quot; then return (&quot;Waiting for the listing ID&quot;, json% {needsInput: true})
-  if req.contains &quot;contact card&quot; then return (← afterLabel req &quot;for &quot;, empty)
-  if req.contains &quot;Property address &quot; then
-    let rules := rows (get ctx &quot;preferences&quot;)
-    let other := req.toLower.contains &quot;this form only&quot; || rules.any (fun r =&gt; (field (get r &quot;value&quot;) &quot;instruction&quot;).contains &quot;correspondence&quot;)
-    let addr ← afterLabel req (if other then &quot;Correspondence address &quot; else &quot;Property address &quot;)
-    let revised := (rows (get ctx &quot;skills&quot;)).any fun r =&gt; (get (get r &quot;value&quot;) &quot;steps&quot;).compress.contains &quot;Review ID&quot;
-    let label := if revised then &quot;Review ID&quot; else &quot;Listing ID&quot;
-    return (s!&quot;{label}: {← listingId req}\nAddress: {addr}&quot;, empty)
-  if req.contains &quot;From now on&quot; then return (&quot;Saved&quot;,json% {updates: $([preference &quot;Use the correspondence address.&quot;])})
-  if req.contains &quot;hypothesis&quot; then
-    return (&quot;recorded&quot;, json% {tags: [&quot;review&quot;,&quot;leasing&quot;], updates: [{kind: &quot;anticipatory&quot;, id: &quot;future-lease&quot;,
-      value: {kind: &quot;hypothesis&quot;, meaning: &quot;Lease renewal is likely&quot;, relevance: {kind: &quot;window&quot;,
-        fromMs: 4000000000000, untilMs: 4100000000000}, due: 4090000000000}}]})
-  return (← listingId req, empty)
-
-private def packetJson (s : String) := Json.parse (((s.trimAscii.toString.splitOn &quot;\n&quot;).getLast?).getD &quot;&quot;)
-
-def mock (role : String) (saved : Option String) : IO UInt32 := do
-  let payload ← (← IO.getStdin).readToEnd
-  let task ← IO.ofExcept (packetJson payload)
-  let path := logFile role
-  let old ← if ← path.pathExists then IO.FS.lines path else pure #[]
-  let generation := (← IO.getEnv &quot;SAPI_TEST_GENERATION&quot;).getD &quot;0&quot;
-  let sid := saved.getD s!&quot;{role}-{generation}-{old.size+1}&quot;
-  if saved.isSome &amp;&amp; !old.any (fun l =&gt; (Json.parse l).toOption.any fun j =&gt; field j &quot;session&quot; == sid) then
-    throw (IO.userError &quot;unknown fixture session&quot;)
-  emit (json% {event: &quot;session&quot;, session: $sid})
-  emit (json% {event: &quot;progress&quot;, message: &quot;Processing request&quot;})
-  let ctx := get task &quot;packet&quot;
-  let reply ← if role == &quot;judge&quot; then pure (← judgeReply task (field task &quot;request&quot;)).compress
-    else if role == &quot;code&quot; then pure (← codeReply task (field ctx &quot;request&quot;)).compress
-    else do
-      let (text,metadata) ← ordinary ctx
-      pure (text ++ &quot;\n---SAPI-METADATA---\n&quot; ++ metadata.compress)
-  record role sid saved.isSome payload reply task
-  emit (json% {event: &quot;reply&quot;, text: $reply})
-  return 0
-
-private def toml (path : System.FilePath) : IO Json := do
-  let ctx := Lean.Parser.mkInputContext (← IO.FS.readFile path) path.toString
-  let .ok t ← (Lake.Toml.loadToml ctx).toBaseIO | throw (IO.userError s!&quot;invalid adapter {path}&quot;)
-  return TestEnv.jsonOf (.table .missing t)
-
-private def nested (j : Json) (path : String) := (path.splitOn &quot;.&quot;).foldl get j
-
-def observe (role mode cmd : String) (args : List String) : IO UInt32 := do
-  let h := get (← toml &quot;connect.toml&quot;) &quot;harness&quot;
-  let input ← (← IO.getStdin).readToEnd
-  let task ← IO.ofExcept (packetJson input)
-  let (stdin,child) ← (← IO.Process.spawn {cmd, args := args.toArray, stdin := .piped, stdout := .piped}).takeStdin
-  let writing ← IO.asTask (prio := .dedicated) (stdin.putStr input *&gt; stdin.flush)
-  let out ← IO.getStdout
-  let mut sid := &quot;&quot;
-  let mut reply := &quot;&quot;
-  repeat
-    let line ← child.stdout.getLine
-    if line.isEmpty then break
-    out.putStr line
-    out.flush
-    let .ok event := Json.parse line | continue
-    let read := fun k =&gt; ((nested event (field h k)).getStr?).toOption.getD &quot;&quot;
-    let kind := read &quot;typePath&quot;
-    if kind == field h &quot;sessionEvent&quot; then sid := read &quot;sessionPath&quot;
-    if kind == field h &quot;replyEvent&quot; &amp;&amp; ((field h &quot;replyKindPath&quot;).isEmpty || read &quot;replyKindPath&quot; == field h &quot;replyKind&quot;) then
-      reply := read &quot;replyPath&quot;
-  let status ← child.wait
-  IO.ofExcept writing.get
-  if status == 0 &amp;&amp; !sid.isEmpty &amp;&amp; !reply.isEmpty then record role sid (mode == &quot;resume&quot;) input reply task
-  return status
-
-def seed (folder : System.FilePath) (allowExternal := false) : IO Unit := do
-  let runner ← IO.FS.realPath (fixtureDir.parent.get!.parent.get! / &quot;sapi4agent.test.lean&quot;)
-  let lean ← IO.appPath
-  let dest := folder / &quot;connect.toml&quot;
-  if !allowExternal then
-    let profile ← IO.FS.readFile (fixtureDir / &quot;connect.toml&quot;)
-    IO.FS.writeFile dest ((profile.replace &quot;\&quot;lean\&quot;&quot; (toJson lean.toString).compress).replace &quot;\&quot;runner\&quot;&quot; (toJson runner.toString).compress)
-    return
-  let some path ← IO.getEnv &quot;SAPI_TEST_CONNECT&quot; | throw (IO.userError &quot;--real-suite requires an explicit SAPI_TEST_CONNECT adapter&quot;)
-  let cfg ← toml path
-  let h := get cfg &quot;harness&quot;
-  let cmd := ((← IO.getEnv (field cfg &quot;executableEnv&quot;)).getD (field cfg &quot;executable&quot;))
-  let mut result := #[]
-  let mut tableName := &quot;&quot;
-  for line in (← IO.FS.readFile path).splitOn &quot;\n&quot; do
-    let clean := line.trimAscii.toString
-    if clean.startsWith &quot;[&quot; then tableName := clean
-    let key := ((clean.splitOn &quot;=&quot;).headD &quot;&quot;).trimAscii.toString
-    if tableName == &quot;&quot; &amp;&amp; key == &quot;executableEnv&quot; then continue
-    if tableName == &quot;&quot; &amp;&amp; key == &quot;executable&quot; then result := result.push (&quot;executable = &quot; ++ (toJson lean.toString).compress)
-    else if tableName == &quot;[harness]&quot; &amp;&amp; [&quot;newArgs&quot;,&quot;resumeArgs&quot;].contains key then
-      let original ← IO.ofExcept (h.getObjValAs? (List String) key)
-      let mode := if key == &quot;newArgs&quot; then &quot;new&quot; else &quot;resume&quot;
-      let argv := [&quot;--run&quot;,runner.toString,&quot;--observe&quot;,&quot;{role}&quot;,mode,cmd] ++ original
-      result := result.push (key ++ &quot; = &quot; ++ (toJson argv).compress)
-    else result := result.push line
-  IO.FS.writeFile dest (String.intercalate &quot;\n&quot; result.toList)
-
-end LlmHarness</code></pre></section>
 <section class="widget"><header><a href="../modules/microservices/localhost/sapi4agent/fixtures/sapi4agent/connect.toml">connect.toml</a><button type="button" data-copy="source2">Copy</button></header><pre><code id="source2">executable = &quot;lean&quot;
 
 [harness]

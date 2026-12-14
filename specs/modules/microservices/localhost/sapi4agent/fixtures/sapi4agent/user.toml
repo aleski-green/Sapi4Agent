@@ -18,7 +18,8 @@ id = 'teach-17a'
 action = 'wait'
 path = '/v1/calls/teach-17a'
 id = 'teach-17a'
-workerRoles = ["code", "judge"]
+workerRoles = ["code"]
+forbiddenWorkerRoles = ["judge"]
 states = ["succeeded"]
 
 [[cases.learn-restart-correct.steps]]
@@ -151,7 +152,8 @@ id = 'revise-skill'
 action = 'wait'
 path = '/v1/calls/revise-skill'
 id = 'revise-skill'
-workerRoles = ["code", "judge"]
+workerRoles = ["code"]
+forbiddenWorkerRoles = ["judge"]
 states = ["succeeded"]
 
 [[cases.learn-restart-correct.steps]]
@@ -214,7 +216,8 @@ id = 'build-app'
 action = 'wait'
 path = '/v1/calls/build-app'
 id = 'build-app'
-workerRoles = ["code", "judge"]
+workerRoles = ["code"]
+forbiddenWorkerRoles = ["judge"]
 states = ["succeeded"]
 has = ["sapps/form-review/index.html"]
 
@@ -238,13 +241,210 @@ id = 'revise-app'
 action = 'wait'
 path = '/v1/calls/revise-app'
 id = 'revise-app'
-workerRoles = ["code", "judge"]
+workerRoles = ["code"]
+forbiddenWorkerRoles = ["judge"]
 states = ["succeeded"]
 has = ["sapps/form-review/index.html"]
 
 [[cases.app-reopen.steps]]
 action = 'openApp'
 has = ["Listing Review","Missing address"]
+
+[cases.learn-commands]
+kind = "user"
+covers = ["WorkerContext","PreferenceReceipt"]
+
+[[cases.learn-commands.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'unknown-command'
+id = 'unknown-command'
+body = '{"text":"/cobalt"}'
+statuses = [200,202]
+
+[[cases.learn-commands.steps]]
+action = 'wait'
+path = '/v1/calls/unknown-command'
+id = 'unknown-command'
+states = ["succeeded"]
+workerRoles = ["fast"]
+freshWorker = true
+matchDraft = true
+lacks = ["Ready for review", "Ready for inspection", "Hold for review"]
+
+[[cases.learn-commands.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'teach-command'
+id = 'teach-command'
+body = '{"text":"Remember this command convention: when I say \"/cobalt\", reply exactly \"Ready for review\"."}'
+statuses = [200,202]
+
+[[cases.learn-commands.steps]]
+action = 'wait'
+path = '/v1/calls/teach-command'
+id = 'teach-command'
+states = ["succeeded"]
+workerRoles = ["fast"]
+freshWorker = true
+matchDraft = true
+
+[[cases.learn-commands.steps]]
+action = 'commandMemory'
+body = '{"appliesTo":"/cobalt","revision":1,"causedBy":"teach-command"}'
+has = ["Ready for review"]
+
+[[cases.learn-commands.steps]]
+action = 'rememberHistory'
+
+[[cases.learn-commands.steps]]
+action = 'restart'
+
+[[cases.learn-commands.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'use-command'
+id = 'use-command'
+body = '{"text":"/cobalt"}'
+statuses = [200,202]
+
+[[cases.learn-commands.steps]]
+action = 'wait'
+path = '/v1/calls/use-command'
+id = 'use-command'
+states = ["succeeded"]
+workerRoles = ["fast"]
+freshWorker = true
+matchDraft = true
+has = ["Ready for review"]
+packetHas = ["/cobalt","Ready for review"]
+lacks = ["Unknown command"]
+
+[[cases.learn-commands.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'other-command'
+id = 'other-command'
+body = '{"text":"/cobalt-extra"}'
+statuses = [200,202]
+
+[[cases.learn-commands.steps]]
+action = 'wait'
+path = '/v1/calls/other-command'
+id = 'other-command'
+states = ["succeeded"]
+workerRoles = ["fast"]
+freshWorker = true
+matchDraft = true
+lacks = ["Ready for review"]
+
+[[cases.learn-commands.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'temporary-command'
+id = 'temporary-command'
+body = '{"text":"/cobalt this call only reply exactly \"Hold for review\"."}'
+statuses = [200,202]
+
+[[cases.learn-commands.steps]]
+action = 'wait'
+path = '/v1/calls/temporary-command'
+id = 'temporary-command'
+states = ["succeeded"]
+workerRoles = ["fast"]
+freshWorker = true
+matchDraft = true
+has = ["Hold for review"]
+packetHas = ["Ready for review"]
+
+[[cases.learn-commands.steps]]
+action = 'commandMemory'
+body = '{"appliesTo":"/cobalt","revision":1,"causedBy":"teach-command"}'
+has = ["Ready for review"]
+
+[[cases.learn-commands.steps]]
+action = 'restart'
+
+[[cases.learn-commands.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'reuse-command'
+id = 'reuse-command'
+body = '{"text":"/cobalt"}'
+statuses = [200,202]
+
+[[cases.learn-commands.steps]]
+action = 'wait'
+path = '/v1/calls/reuse-command'
+id = 'reuse-command'
+states = ["succeeded"]
+workerRoles = ["fast"]
+freshWorker = true
+matchDraft = true
+has = ["Ready for review"]
+packetHas = ["Ready for review"]
+lacks = ["Hold for review"]
+
+[[cases.learn-commands.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'correct-command'
+id = 'correct-command'
+body = '{"text":"From now on remember this command convention: when I say \"/cobalt\", reply exactly \"Ready for inspection\"."}'
+statuses = [200,202]
+
+[[cases.learn-commands.steps]]
+action = 'wait'
+path = '/v1/calls/correct-command'
+id = 'correct-command'
+states = ["succeeded"]
+workerRoles = ["slow"]
+freshWorker = true
+matchDraft = true
+
+[[cases.learn-commands.steps]]
+action = 'commandMemory'
+body = '{"appliesTo":"/cobalt","revision":2,"causedBy":"correct-command"}'
+has = ["Ready for inspection"]
+
+[[cases.learn-commands.steps]]
+action = 'restart'
+
+[[cases.learn-commands.steps]]
+action = 'request'
+method = 'POST'
+path = '/v1/calls'
+key = 'corrected-command'
+id = 'corrected-command'
+body = '{"text":"/cobalt"}'
+statuses = [200,202]
+
+[[cases.learn-commands.steps]]
+action = 'wait'
+path = '/v1/calls/corrected-command'
+id = 'corrected-command'
+states = ["succeeded"]
+workerRoles = ["fast"]
+freshWorker = true
+matchDraft = true
+has = ["Ready for inspection"]
+packetHas = ["Ready for inspection"]
+lacks = ["Ready for review","Hold for review"]
+
+[[cases.learn-commands.steps]]
+action = 'commandMemory'
+body = '{"appliesTo":"/cobalt","revision":2,"causedBy":"correct-command"}'
+has = ["Ready for inspection"]
+
+[[cases.learn-commands.steps]]
+action = 'checkHistory'
 
 # IO
 [environment]

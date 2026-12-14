@@ -99,3 +99,34 @@ has = ["S-20"]
 # IO
 [environment]
 transport = "localhost HTTP"
+
+# Pure code: full authoritative memory snapshots from the active brain.
+[snapshot]
+initial = '{"preferences":[{"kind":"preferences","id":"current-preference","revision":1,"parent":{"parent_type":"sapi","parent_id":"self"},"value":{"appliesTo":"listing forms","instruction":"current preference"}}],"entities":[{"kind":"entities","id":"retain","revision":1,"parent":{"parent_type":"sapi","parent_id":"self"},"value":{"meaning":"retained knowledge"}}]}'
+anticipatory = '[{"kind":"anticipatory","id":"unfinished-task","revision":1,"parent":{"parent_type":"sapi","parent_id":"self"},"value":{"kind":"task","meaning":"unfinished promised work","outstandingCommitment":true,"relevance":{"kind":"whenever"}}},{"kind":"anticipatory","id":"retain-future","revision":1,"parent":{"parent_type":"sapi","parent_id":"self"},"value":{"kind":"hypothesis","meaning":"retained possibility","relevance":{"kind":"whenever"}}}]'
+episode = '{"kind":"episodic","id":"snapshot-history","revision":1,"parent":{"parent_type":"sapi","parent_id":"self"},"value":{"meaning":"prior completed observation","experiencedAt":1,"tags":[]}}'
+assessment = '{"kind":"periodic","id":"snapshot-assessment-history","parent":{"parent_type":"sapi","parent_id":"self"},"recordedAt":1,"judgeSession":"prior-judge","packet":{"activeRevision":"historical","fromCursor":0,"throughCursor":0,"episodes":[],"expectations":[],"previousAssessments":[]},"scores":{"reaction":{"insufficient":"no observation"},"agencySession":{"insufficient":"no observation"},"contextRelevance":{"insufficient":"no observation"},"promptQuality":{"insufficient":"no observation"},"learningQuality":{"insufficient":"no observation"},"anticipation":{"insufficient":"no observation"}},"decision":"noUpdate"}'
+actions = ['add both stores','revise both stores','delete by omission','restart preserves deletion','prepared journal rolls back partial stores and uncommitted episode suffix','committed journal preserves data without replay duplicates','malformed snapshot preserves both stores','failed write preserves both stores','concurrent additions preserve both results','clear both stores without rewriting histories']
+policy = '''
+defaultBrain :: Text -> J -> J
+defaultBrain method p
+  | method /= "consolidateMemo" = baseBrain method p
+  | "SNAPSHOT-BAD" `T.isInfixOf` request = change "entities" (String "not an array") mem
+  | "SNAPSHOT-MISSING" `T.isInfixOf` request = obj []
+  | "SNAPSHOT-DUPLICATE" `T.isInfixOf` request = change "entities" (toJSON (entities ++ entities)) mem
+  | "SNAPSHOT-CLEAR" `T.isInfixOf` request = obj [("preferences",toJSON ([] :: [J])),("entities",toJSON ([] :: [J])),("associations",toJSON ([] :: [J])),("skills",toJSON ([] :: [J])),("sapps",toJSON ([] :: [J])),("anticipatory",toJSON ([] :: [J]))]
+  | "SNAPSHOT-DELETE" `T.isInfixOf` request = change "entities" (toJSON (without "change" entities)) $ change "anticipatory" (toJSON (without "change-future" future)) mem
+  | "SNAPSHOT-REVISE" `T.isInfixOf` request = change "entities" (toJSON (map reviseFixture entities)) $ change "anticipatory" (toJSON (map reviseFixture future)) mem
+  | "SNAPSHOT-ADD" `T.isInfixOf` request || "SNAPSHOT-WRITEFAIL" `T.isInfixOf` request = change "entities" (toJSON (entities ++ [entry "entities" "change"])) $ change "anticipatory" (toJSON (future ++ [entry "anticipatory" "change-future"])) mem
+  | "SNAPSHOT-CONCURRENT" `T.isInfixOf` request = change "entities" (toJSON (entities ++ [entry "entities" request])) $ change "anticipatory" (toJSON (future ++ [entry "anticipatory" request])) mem
+  | otherwise = baseBrain method p
+ where
+  mem = field (field p "context") "memory"
+  request = str (field (field p "call") "request")
+  entities = items (field mem "entities")
+  future = items (field mem "anticipatory")
+  without ident = filter ((/=String ident) . flip field "id")
+  entry :: Text -> Text -> J
+  entry kind ident = obj ["kind" .= kind, "id" .= ident, "revision" .= (1 :: Int), "parent" .= obj ["parent_type" .= String "sapi", "parent_id" .= String "self"], "value" .= obj ["kind" .= String "hypothesis", "meaning" .= String "added", "relevance" .= obj ["kind" .= String "whenever"]]]
+  reviseFixture e = if field e "id" `elem` [String "change",String "change-future"] then change "revision" (toJSON (2 :: Int)) $ change "value" (change "meaning" (String "revised") (field e "value")) e else e
+'''

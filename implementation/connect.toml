@@ -49,3 +49,12 @@ mode = "read-only"
 model = "gpt-6.2-sol"
 effort = "xhigh"
 mode = "read-only"
+
+[review]
+everyHours = 24
+latestRelevant = 10
+
+[events]
+leaseMs = 60000
+attemptLimit = 3
+retryMs = 1000

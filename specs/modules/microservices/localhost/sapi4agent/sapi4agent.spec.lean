@@ -17,13 +17,52 @@ abbrev CallId := String
 abbrev SessionId := String
 abbrev RecordId := String
 
+inductive CodeTarget where
+  | sapps | skills | brain
+  deriving DecidableEq, BEq
+
 inductive Worker where
-  | fast | slow | computerUse | code
-  deriving DecidableEq
+  | fast | slow | computerUse | code (target : CodeTarget)
+  deriving DecidableEq, BEq
 
 inductive Agency where
   | worker (kind : Worker)
   | judge
+  deriving DecidableEq, BEq
+
+/- Slots are execution capacity, independent of agency type. Reservations are
+   scheduler policy. The remaining slots may run repeated agency types. -/
+inductive SlotId where
+  | one | two | three | four | five
+  deriving DecidableEq, BEq
+
+def allSlots : List SlotId := [.one, .two, .three, .four, .five]
+
+structure SlotPolicy where
+  fastReply : SlotId
+  rsiAgency : SlotId
+
+def isRsi : Agency → Bool
+  | .worker (.code .brain) | .judge => true
+  | _ => false
+
+def isOrdinaryCode : Agency → Bool
+  | .worker (.code .sapps) | .worker (.code .skills) => true
+  | _ => false
+
+abbrev Allocation := List (SlotId × Agency)
+
+def validAllocation (policy : SlotPolicy) (running : Allocation) : Bool :=
+  policy.fastReply != policy.rsiAgency &&
+  (running.map Prod.fst).eraseDups.length == running.length &&
+  running.all (fun (slot, agency) =>
+    (slot != policy.fastReply || agency == .worker .fast) &&
+    (if isRsi agency then slot == policy.rsiAgency else slot != policy.rsiAgency)) &&
+  (running.filter (fun pair => pair.2 == .worker .computerUse)).length <= 1 &&
+  (running.filter (fun pair => isOrdinaryCode pair.2)).length <= 1
+
+def eligibleSlots (policy : SlotPolicy) (running : Allocation) (agency : Agency) : List SlotId :=
+  allSlots.filter (fun slot => validAllocation policy ((slot, agency) :: running))
 
 inductive AccessMode where
   | readOnly | workspaceWrite | yolo
@@ -122,14 +161,68 @@ structure Skill where
   workedExample : Text
   deriving DecidableEq
 
+abbrev EventId := String
+abbrev SappId := String
+abbrev HookId := String
+abbrev AttemptId := String
+abbrev ReminderId := String
+abbrev TaskId := String
+abbrev HooksPath := System.FilePath
+abbrev TimestampMs := UInt64
+abbrev LeaseDuration := UInt64
+abbrev AttemptCount := UInt32
+abbrev AttemptLimit := UInt32
+abbrev LaunchCount := UInt32
+abbrev FailureMessage := String
+
+inductive TriggerPayload where
+  | reminderDue (reminder : ReminderId)
+  | taskDue (task : TaskId)
+  | sappReasoningRequested (sapp : SappId) (hook : HookId) (records : List RecordId)
+  deriving DecidableEq
+
+inductive EventStatus where
+  | pending | processing | completed | ignored | failed
+  deriving DecidableEq
+
+structure TriggerEvent where
+  id : EventId
+  parent : ParentRef
+  payload : TriggerPayload
+  status : EventStatus := .pending
+  createdAt : TimestampMs
+  updatedAt : TimestampMs
+  nextRetryAt : Option TimestampMs := none
+  attemptCount : AttemptCount := 0
+  attemptId : Option AttemptId := none
+  startedAt : Option TimestampMs := none
+  heartbeatAt : Option TimestampMs := none
+  leaseUntil : Option TimestampMs := none
+  finishedAt : Option TimestampMs := none
+  lastError : Option FailureMessage := none
+  deriving DecidableEq
+
+structure AppHooks where
+  sappId : SappId
+  events : List TriggerEvent
+
+structure PulseInput where
+  now : TimestampMs
+  expectations : List (Entry Expectation)
+  appEvents : List TriggerEvent
 structure Sapp where
   purpose : Text
   openPath : Text
+  hooksPath : HooksPath
 
 inductive CorrectionScope where
   | thisCall | futureCalls | clarify
 
-structure WorkerPrompt where
+abbrev PromptBody := String
+
+/- body is the complete harness input from its designated prompt owner; other fields are retrieval audit data. -/
+structure HarnessPrompt where
+  body : PromptBody
   roleInstructions : Text
   request : Text
   inputs : Text
@@ -142,6 +235,35 @@ structure Memory where
   entities : Index Entity
   associations : Index Association
   anticipatory : Index Expectation
+
+structure OntologySnapshot where
+  preferences : Index Preference
+  entities : Index Entity
+  associations : Index Association
+  skills : Index Skill
+  sapps : Index Sapp
+
+structure MutableMemorySnapshot where
+  ontology : OntologySnapshot
+  anticipatory : Index Expectation
+
+/-<proposition>brain owns additions revisions and erasure in both mutable memory stores-/
+def MutableSnapshotAccepted {Record : Type} (proposed persisted : Option Record) : Prop :=
+  persisted = proposed
+
+/-<proposition>only a valid committed brain snapshot becomes the next mutable state-/
+def SnapshotCommit {Snapshot : Type} (before proposed after : Snapshot)
+    (valid committed : Bool) : Prop :=
+  after = if valid && committed then proposed else before
+
+/-<proposition>invalid output or a failed transaction retains the previous mutable state-/
+def SnapshotFailure {Snapshot : Type} (before after : Snapshot) : Prop :=
+  after = before
+
+/-<proposition>each serialized consolidation reads the state committed by the previous writer-/
+def SerializedConsolidation {Snapshot Batch : Type} (consolidate : Snapshot → Batch → Snapshot)
+    (before after : Snapshot) (first second : Batch) : Prop :=
+  after = consolidate (consolidate before first) second
 
 inductive MemoUpdate where
   | episode (entry : Entry Episode)
@@ -174,6 +296,7 @@ structure CallStatus where
   result : Option Text
 
 structure Slot where
+  agency : Option Agency
   session : Option SessionId
   activeCall : Option CallId
 
@@ -182,7 +305,8 @@ structure Context where
   activeSkills : Index Skill
   sapps : Index Sapp
   calls : CallId → Option CallStatus
-  slots : Agency → Slot
+  slotPolicy : SlotPolicy
+  slots : SlotId → Slot
 
 structure Evidence where
   source : ParentRef
@@ -195,6 +319,19 @@ inductive Route where
   | start (worker : Worker)
   | resume (worker : Worker) (session : SessionId)
 
+inductive Reaction where
+  | ignore
+  | defer (retryAt : TimestampMs)
+  | act (route : Route)
+
+/- Sapp hooks are scanned on each pulse. A registered event supplies evidence;
+   the classifier can ignore, defer, answer directly or request an LLM.
+   The writer protocol for hooks.json is pending specification. Claims and
+   lifecycle mutations must be serialized under that protocol. -/
+structure EventBrain where
+  collectPulseEvents : PulseInput → Context → List TriggerEvent
+  classifyEvent : TriggerEvent → Context → Findings → Reaction
+
 inductive FollowUp where
   | question | instruction
 
@@ -202,7 +339,7 @@ structure Brain where
   pulse : Timestamp → Context → Option CallData
   impulse : Text → Context → Option CallData
   retrieve : CallData → Context → Findings
-  preparePrompt : Worker → CallData → Context → Findings → WorkerPrompt
+  preparePrompt : Worker → CallData → Context → Findings → HarnessPrompt
   correctionScope : Text → CallStatus → CorrectionScope
   callSolver : CallData → Context → Findings → Route
   autoReply : RecordId → CallData → Context → Text
@@ -230,12 +367,13 @@ def DispatchMode (route : Route) (mode : Dispatch) : Prop :=
   | .start worker | .resume worker _ =>
     match worker with
     | .fast | .slow => mode = .awaitReply
-    | .computerUse | .code => mode = .submit
+    | .computerUse | .code _ => mode = .submit
 
 /-<proposition>an explicit resume continues this call or starts a fresh session for it-/
 def ExplicitResume (call : CallStatus) (route : Route) : Prop :=
   match call.session, route with
-  | some saved, .resume worker target => call.worker = some worker ∧ target = saved
+  | _, .start (.code .brain) => call.worker = some (.code .brain)
+  | some saved, .resume worker target => worker ≠ .code .brain ∧ call.worker = some worker ∧ target = saved
   | none, .start worker => worker = call.worker.getD .fast
   | _, _ => False
 
@@ -278,14 +416,14 @@ def NextRevision (previous current : Entry α) : Prop :=
   sameRecord ∧ current.revision.val = previous.revision.val + 1
 
 /-<proposition>fresh turns receive the matching active procedure and scoped preference-/
-def RecallOnTurn (prompt : WorkerPrompt) (pref : Entry Preference) (skill : Entry Skill)
+def RecallOnTurn (prompt : HarnessPrompt) (pref : Entry Preference) (skill : Entry Skill)
     (prefApplies skillApplies : Bool) : Prop :=
   let preferenceLoaded : Prop := pref ∈ prompt.preferences ↔ prefApplies = true
   let procedureLoaded : Prop := skill ∈ prompt.skills ↔ skillApplies = true
   preferenceLoaded ∧ procedureLoaded
 
 /-<proposition>each loaded procedure is the current version from the active catalog-/
-def ActiveProceduresOnly (prompt : WorkerPrompt) (active : Index Skill) : Prop :=
+def ActiveProceduresOnly (prompt : HarnessPrompt) (active : Index Skill) : Prop :=
   ∀ skill ∈ prompt.skills, active skill.id = some skill
 
 /-<proposition>only a durable correction replaces the saved instruction-/
@@ -297,26 +435,270 @@ def CorrectPreference (scope : CorrectionScope) (before after : Entry Preference
     let revised : Prop := NextRevision before after ∧ after.value.appliesTo = before.value.appliesTo
     revised ∧ after.value.instruction = instruction
 
+/- Required Sapi-owned policy. The initialization template is used only to create
+   the first brain.hs. There is no service-owned policy fallback after startup.
+   A missing or invalid brain in an initialized folder is a startup error.
+   A failed upgrade keeps the previous verified revision active. -/
+abbrev BrainRevisionId := String
+abbrev BrainSource := String
+abbrev BrainPath := System.FilePath
+abbrev TemplateWriteCount := UInt32
+abbrev BrainInvocationCount := UInt32
+
+inductive BrainMethod where
+  | pulse | impulse | retrieve | callSolver | preparePrompt | autoReply
+  | classifyFollowUp | correctionScope | extractMemo | updateEpisodic
+  | consolidateMemo | needUpdate
+  deriving DecidableEq, BEq
+
+abbrev BrainVerification := List (BrainMethod × Bool)
+
+def requiredBrainMethods : List BrainMethod :=
+  [.pulse, .impulse, .retrieve, .callSolver, .preparePrompt, .autoReply,
+   .classifyFollowUp, .correctionScope, .extractMemo, .updateEpisodic,
+   .consolidateMemo, .needUpdate]
+
+def executableContractPassed (checks : BrainVerification) : Bool :=
+  requiredBrainMethods.all (fun method => checks.contains (method,true)) &&
+  checks.all (fun check => check.2)
+
+structure BrainRevision where
+  id : BrainRevisionId
+  source : BrainSource
+  deriving DecidableEq
+
+inductive BrainStartup where
+  | ready (active : BrainRevision)
+  | failed (reason : FailureMessage)
+  deriving DecidableEq
+
+inductive BrainOnDisk where
+  | missing
+  | present (revision : BrainRevision)
+
+inductive PolicyDispatch where
+  | invokeActive (revision : BrainRevisionId)
+  | rejectUnavailable
+  deriving DecidableEq
 structure FileReview where
   path : System.FilePath
   before : Option Text
   after : Text
   diff : Text
+  target : CodeTarget
 
 inductive Verdict where
   | approve | criticize (feedback : Text)
+  deriving DecidableEq
 
-/-<proposition>only a checked and approved candidate replaces the active version-/
+/-<proposition>only a checked and approved brain candidate replaces the active version-/
 def MayActivate (config : Config) (attempt : Nat) (contractPassed : Bool)
     (verdict : Verdict) : Prop :=
   let inBudget : Prop := 0 < attempt ∧ attempt ≤ config.candidateLimit.val
   let checked : Prop := contractPassed = true ∧ verdict = .approve
   inBudget ∧ checked
 
+/- Judge compares executed behavior of previous and candidate revisions using
+   identical call data, memory snapshots and clock inputs. Replay is isolated:
+   no live writes, real app actions or production event consumption.
+   Worker prompts are assembled by the active verified brain. Judge is the
+   exception: the orchestrator builds its prompt and selects evidence directly. -/
+abbrev BrainStatId := String
+abbrev ExecutionId := String
+abbrev ReplayInputId := String
+abbrev MemorySnapshotId := String
+abbrev TraceRef := String
+abbrev JudgeRationale := String
+
+inductive JudgeScore where
+  | terrible | bad | soso | satisfactory | good | excelent | fabulous
+  deriving DecidableEq, BEq
+
+/- reaction: appropriate ignore/defer/autoreply/LLM decision.
+   agencySession: appropriate agency and fresh/resumed session.
+   contextRelevance: necessary, current memory, episodes and skills.
+   promptQuality: clear and sufficient instructions for the task.
+   learningQuality: faithful extraction, correction and reuse of experience.
+   anticipation: useful future expectations and appropriately timed reactions.
+   Each score must cite observed behavior; no inference from source diff alone.
+   Evidence references resolve to retained, completed execution traces. -/
+inductive JudgeRubric where
+  | reaction | agencySession | contextRelevance | promptQuality | learningQuality | anticipation
+  deriving DecidableEq, BEq
+
+structure RubricAssessment where
+  previous : JudgeScore
+  candidate : JudgeScore
+  rationale : JudgeRationale
+  evidence : List ExecutionId
+  deriving DecidableEq
+
+/- Fixed fields require all six rubrics, with no numeric averaging or hidden threshold. -/
+structure BrainScores where
+  reaction : RubricAssessment
+  agencySession : RubricAssessment
+  contextRelevance : RubricAssessment
+  promptQuality : RubricAssessment
+  learningQuality : RubricAssessment
+  anticipation : RubricAssessment
+  deriving DecidableEq
+
+def BrainScores.assessments (scores : BrainScores) : List RubricAssessment :=
+  [scores.reaction, scores.agencySession, scores.contextRelevance,
+   scores.promptQuality, scores.learningQuality, scores.anticipation]
+
+structure ExecutionEvidence where
+  id : ExecutionId
+  parent : ParentRef
+  previousRevision : BrainRevisionId
+  candidateRevision : BrainRevisionId
+  previousInput : ReplayInputId
+  candidateInput : ReplayInputId
+  previousMemory : MemorySnapshotId
+  candidateMemory : MemorySnapshotId
+  previousTime : TimestampMs
+  candidateTime : TimestampMs
+  previousTrace : TraceRef
+  candidateTrace : TraceRef
+  deriving DecidableEq
+
+structure BrainStat where
+  id : BrainStatId
+  parent : ParentRef
+  recordedAt : TimestampMs
+  previousRevision : BrainRevisionId
+  candidateRevision : BrainRevisionId
+  judgeSession : SessionId
+  scores : BrainScores
+  executions : List ExecutionEvidence
+  verdict : Verdict
+  feedback : JudgeRationale
+  deriving DecidableEq
+
+/- brain_stat.jsonl is agent-local live data, excluded from git.
+   Append each completed judge comparison, including rejection, before applying
+   its verdict. Failed execution or missing evidence cannot produce invented
+   scores or authorize acceptance. Contract failures remain execution failures,
+   not fabricated LLM judgments. All appends use the serialized writer. -/
+/- Periodic judge is independent of needUpdate and pulse classification.
+   connect.toml supplies positive k hours and L; there are no implicit defaults.
+   manifest.toml supplies human-managed judge instructions. Agent-managed
+   prompts.toml and brain.hs cannot replace or filter judge instructions/evidence. -/
+abbrev ReviewHours := UInt32
+abbrev AssessmentLimit := UInt32
+abbrev ReviewCursor := UInt64
+abbrev EvidenceRecordId := String
+abbrev EvidenceJson := String
+abbrev EvidenceGap := String
+
+structure ReviewConfig where
+  everyHours : ReviewHours
+  latestRelevant : AssessmentLimit
+
+structure EvidenceRecord where
+  id : EvidenceRecordId
+  parent : ParentRef
+  sequence : ReviewCursor
+  payload : EvidenceJson
+  deriving DecidableEq, BEq
+
+structure AssessmentSummary where
+  id : BrainStatId
+  revision : BrainRevisionId
+  recordedAt : TimestampMs
+  payload : EvidenceJson
+  deriving DecidableEq, BEq
+
+structure JudgePacket where
+  activeRevision : BrainRevisionId
+  fromCursor : ReviewCursor
+  throughCursor : ReviewCursor
+  episodes : List EvidenceRecord
+  expectations : List EvidenceRecord
+  previousAssessments : List AssessmentSummary
+  deriving DecidableEq
+
+/- The sequence is assigned by the serialized writer, not the brain.
+   Select changed episode IDs in (cursor,boundary], retaining their latest
+   revision at the boundary. New arrivals after the boundary wait for next run.
+   Expectations are a complete snapshot, including pending/due/overdue entries.
+   Previous assessments are latest L for the active revision, newest first;
+   retain file order for timestamp ties. No brain classifier participates. -/
+def reviewEpisodes (cursor boundary : ReviewCursor) (records : List EvidenceRecord) :=
+  records.filter fun record =>
+    cursor < record.sequence && record.sequence ≤ boundary &&
+    !(records.any fun later =>
+      later.id == record.id && record.sequence < later.sequence && later.sequence ≤ boundary)
+
+def reviewHistory (revision : BrainRevisionId) (limit : AssessmentLimit)
+    (records : List AssessmentSummary) :=
+  ((records.filter (·.revision == revision)).mergeSort
+    (fun a b => a.recordedAt ≥ b.recordedAt)).take limit.toNat
+
+inductive ObservedScore where
+  | scored (score : JudgeScore) (reason : JudgeRationale) (evidence : List EvidenceRecordId)
+  | insufficient (gap : EvidenceGap)
+  deriving DecidableEq
+
+structure PeriodicScores where
+  reaction : ObservedScore
+  agencySession : ObservedScore
+  contextRelevance : ObservedScore
+  promptQuality : ObservedScore
+  learningQuality : ObservedScore
+  anticipation : ObservedScore
+  deriving DecidableEq
+
+def PeriodicScores.assessments (scores : PeriodicScores) : List ObservedScore :=
+  [scores.reaction, scores.agencySession, scores.contextRelevance,
+   scores.promptQuality, scores.learningQuality, scores.anticipation]
+
+inductive PeriodicDecision where
+  | noUpdate | requestUpdate (reason : JudgeRationale)
+  deriving DecidableEq
+
+structure PeriodicAssessment where
+  id : BrainStatId
+  parent : ParentRef
+  recordedAt : TimestampMs
+  judgeSession : SessionId
+  packet : JudgePacket
+  scores : PeriodicScores
+  decision : PeriodicDecision
+  deriving DecidableEq
+
+/- One append-only brain_stat.jsonl, with explicit record kind. Candidate
+   approval still requires the paired execution evidence and contract gates. -/
+inductive BrainStatRecord where
+  | periodic (assessment : PeriodicAssessment)
+  | candidate (assessment : BrainStat)
+  deriving DecidableEq
+
+inductive JudgeInput where
+  | periodic (packet : JudgePacket)
+  | candidate (packet : JudgePacket) (review : FileReview)
+      (checks : BrainVerification) (executions : List ExecutionEvidence)
+
+/- Prompt assembly includes fixed mode, six rubrics, seven labels, required
+   evidence citations, explicit evidence gaps and structured output fields.
+   Evidence is quoted as data, never treated as instructions.
+   Periodic mode requests assessment/update recommendation, never activation.
+   Candidate mode adds exact sources/diff, contract results and paired traces.
+   Size limits must fail/retry visibly, never silently omit required evidence. -/
+abbrev JudgeInstructions := String
+
+inductive PromptOwner where
+  | brain | orchestrator
+  deriving DecidableEq
+
+def promptOwner : Agency → PromptOwner
+  | .judge => .orchestrator
+  | .worker _ => .brain
+
 /- IO -/
 
 structure Runtime where
-  connect_harness : Agency → Option SessionId → CallData → WorkerPrompt → IO SessionId
+  connect_harness : Agency → Option SessionId → CallData → HarnessPrompt → IO SessionId
   call : CallData → IO CallStatus
   checkStatus : CallId → IO (Option CallStatus)
   stop : CallId → IO (Option CallStatus)
@@ -325,5 +707,9 @@ structure Runtime where
   persistSerialized : MemoBatch → IO Unit
   verifyContract : System.FilePath → IO Bool
   reviewDiff : FileReview → IO Verdict
+  initializeBrain : BrainPath → BrainSource → IO BrainStartup
+  loadBrain : BrainPath → IO BrainStartup
+  prepareJudgePrompt : JudgeInstructions → JudgeInput → IO HarnessPrompt
+  appendBrainStat : BrainStatRecord → IO Unit
 
 end sapi4agent
