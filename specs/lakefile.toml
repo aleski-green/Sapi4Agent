@@ -1,5 +1,5 @@
 name = "spec4"
-defaultTargets = ["TestEnv", "Sapi4agent"]
+defaultTargets = ["TestEnv", "Sapi4agent", "AgentServer"]
 
 [[require]]
 name = "LSpec"
@@ -21,3 +21,14 @@ name = "Sapi4agent"
 srcDir = "modules/microservices/localhost/sapi4agent"
 roots = ["«sapi4agent.spec»", "«sapi4agent.contract»"]
 
+
+[[lean_lib]]
+name = "AgentServer"
+srcDir = "modules/microservices/localhost/agentServer"
+roots = ["«agentServer.spec»", "«agentServer.contract»"]
+
+[[lean_exe]]
+name = "agent-server-verify"
+srcDir = "modules/microservices/localhost/agentServer"
+root = "«agentServer.test»"
+supportInterpreter = true

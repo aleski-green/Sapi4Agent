@@ -1,4 +1,5 @@
 import Std
+import Lean.Data.Json
 
 namespace sapi4agent
 
@@ -748,5 +749,140 @@ structure Runtime where
   loadBrain : BrainPath → IO BrainStartup
   prepareJudgePrompt : JudgeInstructions → JudgeInput → IO HarnessPrompt
   appendBrainStat : BrainStatRecord → IO Unit
+
+
+/- Mutation logging is part of sapi4agent.hs, not another service or module. -/
+namespace MutationLog
+
+abbrev Cursor := Nat
+abbrev ByteCount := Nat
+abbrev FileName := String
+abbrev JsonValue := Lean.Json
+
+inductive MutableFile where
+  | state | ontology | anticipatory | events | review
+  deriving BEq, DecidableEq
+
+structure PriorValue where
+  present : Bool
+  value : JsonValue
+
+inductive PatchKind where
+  | add | replace | remove
+  deriving BEq, DecidableEq
+
+structure RootPatch where
+  op : PatchKind
+  value : Option JsonValue
+
+structure DiffRecord where
+  seq : Cursor
+  tx : String
+  at : Timestamp
+  file : MutableFile
+  before : PriorValue
+  patch : RootPatch
+
+abbrev DiffHistory := List DiffRecord
+
+/- The JSON boundary encodes exactly one root patch with path "". A missing
+prior value uses present=false,value=null; existing JSON null remains present. -/
+def validRecord (record : DiffRecord) : Bool :=
+  record.seq > 0 && record.tx == toString record.seq &&
+  (record.before.present || record.before.value == Lean.Json.null) &&
+  match record.patch.op with
+  | .add => !record.before.present && record.patch.value.isSome
+  | .replace => record.before.present && record.patch.value.isSome &&
+      record.patch.value != some record.before.value
+  | .remove => record.before.present && record.patch.value.isNone
+
+structure Config where
+  root : String
+  maxBytes : {value : ByteCount // 0 < value}
+
+inductive CommitError where
+  | invalidJson | tooLarge | forbidden | corruptJournal | corruptLog | ioFailure
+  deriving BEq, DecidableEq
+
+structure Replacement where
+  file : MutableFile
+  bytes : ByteArray
+  value : JsonValue
+
+structure Pending where
+  offset : ByteCount
+  record : DiffRecord
+  targetBytes : Option ByteArray
+
+inductive Phase where
+  | clean | prepared | replaced | appended
+  deriving BEq, DecidableEq
+
+structure Observation where
+  file : PriorValue
+  history : DiffHistory
+  pending : Option Pending
+
+/-<proposition>a semantic no op leaves both file and log unchanged-/
+def NoOp (before after : Observation) (requested : JsonValue) : Prop :=
+  let unchanged : Prop := before.file.present = true ∧ before.file.value = requested
+  unchanged → after = before
+
+/-<proposition>deleting an already missing file does not append history-/
+def MissingDeletion (before after : Observation) : Prop :=
+  before.file.present = false → after = before
+
+/-<proposition>a committed deletion preserves the old value and appends one remove record-/
+def Deleted (before after : Observation) (record : DiffRecord) : Prop :=
+  let operation : Prop := record.patch.op = .remove ∧ record.patch.value = none
+  let original : Prop := record.before = before.file ∧ before.file.present = true
+  let result : Prop := after.file = ⟨false, Lean.Json.null⟩ ∧ after.pending = none
+  let log : Prop := record.seq = before.history.length + 1 ∧ after.history = before.history ++ [record]
+  operation ∧ original ∧ result ∧ log
+
+/-<proposition>a completed replacement has one ordered record and no pending journal-/
+def Committed (before after : Observation) (record : DiffRecord) (replacement : Replacement) : Prop :=
+  let ordered : Prop := record.seq = before.history.length + 1 ∧ record.tx = toString record.seq
+  let values : Prop := record.before = before.file ∧ record.patch.value = some replacement.value
+  let target : Prop := after.file = ⟨true, replacement.value⟩ ∧ record.file = replacement.file
+  let operation : Prop := record.patch.op = if before.file.present then .replace else .add
+  let recorded : Prop := after.history = before.history ++ [record] ∧ after.pending = none
+  ordered ∧ values ∧ target ∧ operation ∧ recorded
+
+/-<proposition>recovering the same prepared replacement twice has no further effect-/
+def IdempotentRecovery (once twice : Observation) : Prop :=
+  twice = once
+
+/-<proposition>missing content remains distinct from existing json null-/
+def MissingValue (value : PriorValue) : Prop :=
+  value.present = false → value.value = Lean.Json.null
+
+/-<proposition>only prepared file changes are rolled forward and no complete unrelated line is erased-/
+def RecoverableTail (prefix tail expected : ByteArray) (log : ByteArray) : Prop :=
+  let retained : Prop := log = prefix ++ tail
+  let compatible : Prop := tail = expected.extract 0 tail.size ∧ tail.size ≤ expected.size
+  retained ∧ compatible
+
+/-<!security-check>untracked files and symlink escapes cannot be changed by logging-/
+def Confined (changedFile : MutableFile) (resolvedInsideRoot isSymlink : Bool) : Prop :=
+  let allowed : Prop := changedFile ∈ [MutableFile.state, .ontology, .anticipatory, .events, .review]
+  let confined : Prop := resolvedInsideRoot = true ∧ isSymlink = false
+  allowed ∧ confined
+
+/- IO -/
+
+structure Capabilities where
+  commitFile : Config → Replacement → IO (Except CommitError Unit)
+  deleteFile : Config → MutableFile → IO (Except CommitError Unit)
+  recover : Config → IO (Except CommitError Unit)
+
+
+/- The journal is private runtime data. Recover after the agent lock is held and
+   before loading state. Each physical replacement/deletion is one transaction;
+   failed multi-file operations retain existing compensating rollback semantics.
+   Only the five MutableFile cases are tracked. Append-only histories, source,
+   credentials and harness files are never copied into diffs.jsonl.
+   History starts at installation: no reconstructed or synthetic past events. -/
+end MutationLog
 
 end sapi4agent

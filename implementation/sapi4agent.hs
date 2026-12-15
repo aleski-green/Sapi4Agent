@@ -21,6 +21,7 @@ import Control.Concurrent.Async (withAsync,wait)
 import qualified Control.Exception as E
 import Control.Monad
 import Data.Aeson
+import Data.Aeson.Types (parseEither)
 import qualified Data.Aeson.Key as K
 import qualified Data.Aeson.KeyMap as KM
 import qualified Data.ByteString as B
@@ -46,7 +47,7 @@ import System.Environment
 import System.Exit
 import System.FilePath
 import System.IO
-import System.IO.Error (isEOFError,isPermissionError,isAlreadyInUseError)
+import System.IO.Error (isEOFError,isPermissionError,isAlreadyInUseError,isDoesNotExistError)
 import System.Info (os)
 import System.Process
 import System.Random (randomIO)
@@ -391,6 +392,7 @@ initializeBrain path source = do
 -- episodeOffset: the pre-append byte length, or null when there is no append.
 replay :: [Char] -> IO ()
 replay root = do
+  recoverMutations root
   let journal=root </> ".pending.json"
   exists <- doesFileExist journal
   when exists $ do
@@ -407,10 +409,10 @@ replay root = do
                 String contents -> do
                   exists <- doesFileExist (root </> name)
                   existing <- if exists then Just <$> B.readFile (root </> name) else pure Nothing
-                  unless (existing==Just (TE.encodeUtf8 contents)) (atomic (root </> name) (L.fromStrict (TE.encodeUtf8 contents)))
+                  unless (existing==Just (TE.encodeUtf8 contents)) (writeMutable (root </> name) (L.fromStrict (TE.encodeUtf8 contents)))
                 Null -> do
                   exists <- doesFileExist (root </> name)
-                  when exists (removeFile (root </> name))
+                  when exists (removeMutable (root </> name))
                 _ -> fail "Invalid rollback snapshot"
             _ -> pure ()
         unless (field patch "episodeOffset"==Null) $ do
@@ -422,7 +424,7 @@ replay root = do
       Null -> do
         forM_ ["state.json","ontology.json","anticipatory.json"] $ \name -> do
           let value=field patch (K.fromString name)
-          unless (value==Null) (atomic (root </> name) (encode value))
+          unless (value==Null) (writeMutable (root </> name) (encode value))
         case field patch "append" of
           String payload -> withBinaryFile (root </> "episodic.jsonl") AppendMode $ \h -> do
             size <- hFileSize h
@@ -460,7 +462,7 @@ persist root old next = do
     offset <- withBinaryFile (root </> "episodic.jsonl") AppendMode hFileSize
     pure ["offset" .= offset,"append" .= T.unlines (map jsonText delta)]
   let public=obj ["calls" .= calls next,"sessions" .= sessions next]
-  if null files && null tailFields then atomic (root </> "state.json") (encode public)
+  if null files && null tailFields then writeMutable (root </> "state.json") (encode public)
   else E.mask_ $ do
     let changes=("state.json",public):files
         journal=root </> ".pending.json"
@@ -472,7 +474,7 @@ persist root old next = do
           "episodeOffset" .= field (obj tailFields) "offset"]
     atomic journal (encode prepared)
     outcome <- E.try $ do
-      forM_ changes $ \(name,value) -> atomic (root </> K.toString name) (encode value)
+      forM_ changes $ \(name,value) -> writeMutable (root </> K.toString name) (encode value)
       unless (null delta) (withBinaryFile (root </> "episodic.jsonl") AppendMode (\h -> B.hPut h (TE.encodeUtf8 (T.unlines (map jsonText delta)))))
       atomic journal (encode (change "phase" (String "committed") prepared))
     case outcome of
@@ -480,7 +482,7 @@ persist root old next = do
       Right () -> E.catch (removeFile journal) (\(_::E.IOException) -> pure ())
 transaction :: Runtime -> (Store -> IO (Store, b)) -> IO b
 transaction rt f = modifyMVar (store rt) $ \cached -> do
-  interrupted <- doesFileExist (folder rt </> ".pending.json")
+  interrupted <- or <$> mapM (doesFileExist . (folder rt </>)) [".pending.json", ".diffs.pending.json"]
   s <- if interrupted then loadStore (folder rt) else pure cached
   (next,out) <- f s
   when (next/=s) $ persist (folder rt) s next
@@ -1003,6 +1005,7 @@ serve dir requestedPort = withScratch $ \tmp -> do
   withBinaryFile (root </> ".lock") AppendMode $ \lock -> do
     ok <- Lock.hTryLock lock Lock.ExclusiveLock
     unless ok (fail "Folder already in use")
+    recoverMutations root
     initialized <- or <$> mapM (doesFileExist . (root </>)) [".brain-initialized","state.json","ontology.json","manifest.toml"]
     brainExists <- doesFileExist (root </> "brain.hs")
     when (initialized && not brainExists) (fail "Initialized agent is missing brain.hs")
@@ -1023,9 +1026,9 @@ serve dir requestedPort = withScratch $ \tmp -> do
     let initFile name body = do
           let path=root </> name
           present <- doesFileExist path
-          unless present (atomic path (L.fromStrict (TE.encodeUtf8 body)))
+          unless present ((if name `elem` mutationTrackedFiles mutationConstants then writeMutable else atomic) path (L.fromStrict (TE.encodeUtf8 body)))
     installPrompts root
-    let privateFiles=T.lines "state.json\nontology.json\nanticipatory.json\nepisodic.jsonl\n.pending.json\n.lock\nbrain_stat.jsonl\n.brain-stat.pending.json\nreview.json\nevents.json\nexecutions/\n.brain-initialized"
+    let privateFiles=T.lines "diffs.jsonl\n.diffs.pending.json\n.diffs.lock\nstate.json\nontology.json\nanticipatory.json\nepisodic.jsonl\n.pending.json\n.lock\nbrain_stat.jsonl\n.brain-stat.pending.json\nreview.json\nevents.json\nexecutions/\n.brain-initialized"
         ignore=root </> ".gitignore"
     exists <- doesFileExist ignore
     ignores <- if exists then TE.decodeUtf8 <$> B.readFile ignore else pure ""
@@ -1424,15 +1427,16 @@ queuePeriodicJudge :: Runtime -> TimestampMs -> IO ()
 queuePeriodicJudge rt clock = withMVar (reviewLock rt) $ \_ -> do
   let path=folder rt </> "review.json"
   hours <- configNumber rt "review" "everyHours"
+  recoverMutationsIfPending (folder rt)
   saved <- optionalFile path Null
-  when (saved==Null) (atomic path (encode (obj ["dueAt" .= (clock+hours*3600000),"cursor" .= (0::Integer),"pending" .= Null])))
+  when (saved==Null) (writeMutable path (encode (obj ["dueAt" .= (clock+hours*3600000),"cursor" .= (0::Integer),"pending" .= Null])))
   when (saved/=Null && clock>=number (field (field saved "pending") "capturedAt") && (field saved "pending"/=Null || periodicDue clock (number (field saved "dueAt")) False)) $ do
     pendingReview <- if field saved "pending"/=Null then pure (field saved "pending") else do
       ident <- fresh
       cfg <- reviewConfig rt
       captured <- packetValue <$> collectJudgePacket rt cfg (number (field saved "cursor"))
       let pendingReview=obj ["id" .= ident,"packet" .= captured,"capturedAt" .= clock]
-      atomic path (encode (change "pending" pendingReview saved))
+      writeMutable path (encode (change "pending" pendingReview saved))
       pure pendingReview
     past <- readJsonLines (folder rt </> "brain_stat.jsonl")
     assessment <- case find ((==field pendingReview "id").flip field "id") past of
@@ -1459,7 +1463,7 @@ queuePeriodicJudge rt clock = withMVar (reviewLock rt) $ \_ -> do
         boundary=if revisionMatches then number (field (field assessment "packet") "throughCursor") else number (field saved "cursor")
     unless (boundary>=number (field saved "cursor")) (fail "Review cursor would move backwards")
     let completed=obj ["dueAt" .= (if revisionMatches then clock+hours*3600000 else clock),"cursor" .= boundary,"pending" .= Null]
-    atomic path (encode completed)
+    writeMutable path (encode completed)
     signal rt
 -- Serialized service-owned claim ledger; producer hook files are read-only input.
 data EventStatus = Pending | Processing | Completed | Ignored | Failed deriving (Eq,Show)
@@ -1484,9 +1488,9 @@ eventEligible clock event = parseEventStatus (field event "status")==Just Pendin
 readAppHooks :: HooksPath -> IO AppHooks
 readAppHooks path = optionalFile path (obj ["events" .= ([]::[J])])
 readEvents :: Runtime -> IO [J]
-readEvents rt = optionalFile (folder rt </> "events.json") []
+readEvents rt = recoverMutationsIfPending (folder rt) >> optionalFile (folder rt </> "events.json") []
 writeEvents :: Runtime -> [J] -> IO ()
-writeEvents rt = atomic (folder rt </> "events.json") . encode
+writeEvents rt = writeMutable (folder rt </> "events.json") . encode
 changeFields :: Fields -> J -> J
 changeFields fields value = foldl' (\v (k,x)->change k x v) value fields
 leaseEnd :: Runtime -> Integer -> IO Integer
@@ -1693,3 +1697,185 @@ recoverStats root = do
     removeFile journal
 
 -- The writer owns integrity and dependencies; relevance decisions belong to brain.hs.
+
+-- Mutation history for the five service-owned mutable JSON stores.
+newtype MutationByteLimit = MutationByteLimit Int
+data MutationConfig = MutationConfig { mutationRoot :: FilePath, mutationMaxBytes :: MutationByteLimit }
+data MutationError = InvalidJson | TooLarge | Forbidden | CorruptJournal | CorruptLog | IoFailure deriving (Eq, Show)
+data MutationPriorValue = MutationPriorValue { mutationPresent :: Bool, mutationValue :: Value } deriving (Eq, Show)
+data MutationRecord = MutationRecord { mutationSequenceNumber :: Integer, mutationTransactionId :: String, mutationTimestampMs :: Integer, mutationFileName :: FilePath, mutationBefore :: MutationPriorValue, mutationReplacement :: Maybe Value } deriving (Eq, Show)
+data MutationPending = MutationPending { mutationOffset :: Integer, mutationRecord :: MutationRecord, mutationTargetBytes :: Maybe L.ByteString }
+data MutationConstants = MutationConstants { mutationTrackedFiles :: [FilePath], mutationLogName :: FilePath, mutationJournalName :: FilePath, mutationLockName :: FilePath, mutationDefaultMaxBytes :: Int }
+mutationConstants :: MutationConstants
+mutationConstants = MutationConstants ["state.json","ontology.json","anticipatory.json","events.json","review.json"] "diffs.jsonl" ".diffs.pending.json" ".diffs.lock" 8388608
+parseMutationConfig :: FilePath -> String -> Either MutationError MutationConfig
+parseMutationConfig r n = case readMaybe n of
+  Just x | x > 0 && x <= (maxBound - 16384) `div` 8 -> Right (MutationConfig r (MutationByteLimit x))
+  _ -> Left TooLarge
+encodeRecord :: MutationRecord -> L.ByteString
+encodeRecord r = encode $ object ["seq" .= mutationSequenceNumber r,"tx" .= mutationTransactionId r,"at" .= mutationTimestampMs r,"file" .= mutationFileName r,"before" .= object ["present" .= mutationPresent (mutationBefore r),"value" .= mutationValue (mutationBefore r)],"patch" .= [patch]]
+  where patch = object $ ["path" .= (""::String)] ++ case mutationReplacement r of
+          Nothing -> ["op" .= ("remove"::String)]
+          Just v -> ["op" .= (if mutationPresent (mutationBefore r) then ("replace"::String) else "add"),"value" .= v]
+decodeRecord :: L.ByteString -> Either MutationError MutationRecord
+decodeRecord b = either (const (Left CorruptLog)) Right $ eitherDecode b >>= parseEither (withObject "record" $ \o -> do
+  n <- o .: "seq"; tx <- o .: "tx"; at <- o .: "at"; f <- o .: "file"
+  mutationPrior <- o .: "before" >>= withObject "before" (\v -> MutationPriorValue <$> v .: "present" <*> v .: "value")
+  patches <- o .: "patch"
+  v <- case patches of
+    [x] -> withObject "patch" (\q -> do
+      op <- q .: "op"; path <- q .: "path"
+      unless (path == (""::String)) (fail "path")
+      if op == ("remove"::String) then do
+        unless (mutationPresent mutationPrior && not (KM.member "value" q)) (fail "remove")
+        pure Nothing
+      else do
+        unless (op == (if mutationPresent mutationPrior then "replace" else "add" :: String)) (fail "patch")
+        Just <$> q .: "value") x
+    _ -> fail "patch"
+  unless (n > 0 && tx == show n && at >= 0 && f `elem` mutationTrackedFiles mutationConstants && (mutationPresent mutationPrior || mutationValue mutationPrior == Null)) (fail "record")
+  when (mutationPresent mutationPrior && v == Just (mutationValue mutationPrior)) (fail "no-op")
+  pure (MutationRecord n tx at f mutationPrior v))
+
+mutationDesired :: Maybe Value -> MutationPriorValue
+mutationDesired = maybe (MutationPriorValue False Null) (MutationPriorValue True)
+instance E.Exception MutationError
+mutationLimitOf :: MutationConfig -> Int
+mutationLimitOf (MutationConfig _ (MutationByteLimit n)) = n
+mutationCheck :: L.ByteString -> MutationConfig -> Either MutationError Value
+mutationCheck b c = if L.length b > fromIntegral (mutationLimitOf c) then Left TooLarge else either (const (Left InvalidJson)) Right (eitherDecode b)
+mutationLine :: MutationRecord -> L.ByteString
+mutationLine r = encodeRecord r <> "\n"
+
+
+-- io.
+
+commitFile :: MutationConfig -> FilePath -> L.ByteString -> IO (Either MutationError ())
+commitFile c name bytes = mutationGuarded $ do
+  v <- either E.throwIO pure (mutationCheck bytes c)
+  mutationMutate c name (Just bytes) (Just v)
+deleteFile :: MutationConfig -> FilePath -> IO (Either MutationError ())
+deleteFile c name = mutationGuarded (mutationMutate c name Nothing Nothing)
+mutationMutate :: MutationConfig -> FilePath -> Maybe L.ByteString -> Maybe Value -> IO ()
+mutationMutate c name bytes requested = do
+  unless (name `elem` mutationTrackedFiles mutationConstants) (E.throwIO Forbidden)
+  mutationLocked c $ mutationApplyLocked c name bytes requested
+
+mutationApplyLocked :: MutationConfig -> FilePath -> Maybe L.ByteString -> Maybe Value -> IO ()
+mutationApplyLocked c name bytes requested = do
+  mutationRecoverLocked c
+  old <- mutationPrior c name
+  unless (old == mutationDesired requested) $ do
+    (n,off) <- mutationScan c Nothing
+    at <- round . (*1000) <$> getPOSIXTime
+    let r = MutationRecord (n+1) (show (n+1)) at name old requested
+    txt <- traverse (either (const (E.throwIO InvalidJson)) pure . TE.decodeUtf8' . L.toStrict) bytes
+    mutationAtomic (mutationRoot c </> mutationJournalName mutationConstants) (encode (object ["offset" .= off,"record" .= (either (const Null) id (eitherDecode (encodeRecord r)) :: Value),"targetBytes" .= txt]))
+    mutationRecoverLocked c `E.catch` \(failure::E.IOException) -> do
+      -- A failed replacement that changed neither target nor history can be
+      -- abandoned, allowing the existing multi-store rollback to compensate.
+      -- Otherwise keep the journal so restart/next write can finish it.
+      void $ mutationGuarded $ do
+        current <- mutationPrior c name
+        boundary <- mutationScan c Nothing
+        when (current == old && boundary == (n,off))
+          (removeFile (mutationRoot c </> mutationJournalName mutationConstants))
+      E.throwIO failure
+recover :: MutationConfig -> IO (Either MutationError ())
+recover c = mutationGuarded (mutationLocked c (mutationRecoverLocked c))
+
+mutationGuarded :: IO a -> IO (Either MutationError a)
+mutationGuarded action = E.catches (Right <$> action) [E.Handler (\(e::MutationError) -> pure (Left e)),E.Handler (\(_::E.IOException) -> pure (Left IoFailure))]
+mutationSafe :: FilePath -> IO ()
+mutationSafe p = do
+  link <- pathIsSymbolicLink p `E.catch` (\(e::E.IOException) -> if isDoesNotExistError e then pure False else E.throwIO e)
+  when link (E.throwIO Forbidden)
+mutationLocked :: MutationConfig -> IO a -> IO a
+mutationLocked c action = do
+  let p = mutationRoot c </> mutationLockName mutationConstants
+  mutationSafe p
+  let acquire = E.catch (openBinaryFile p AppendMode) $ \(e::E.IOException) ->
+        if isAlreadyInUseError e then threadDelay 1000 >> acquire else E.throwIO e
+  E.bracket acquire hClose $ \h ->
+    E.bracket_ (Lock.hLock h Lock.ExclusiveLock) (Lock.hUnlock h) action
+mutationBounded :: FilePath -> Int -> IO L.ByteString
+mutationBounded p n = do
+  mutationSafe p
+  withBinaryFile p ReadMode $ \h -> do
+    b <- B.hGet h (n+1)
+    when (B.length b > n) (E.throwIO TooLarge)
+    pure (L.fromStrict b)
+mutationPrior :: MutationConfig -> FilePath -> IO MutationPriorValue
+mutationPrior c name = do
+  let p = mutationRoot c </> name
+  mutationSafe p
+  exists <- doesFileExist p
+  if not exists then pure (MutationPriorValue False Null) else MutationPriorValue True <$> (mutationBounded p (mutationLimitOf c) >>= either E.throwIO pure . checkBytes)
+  where
+    checkBytes :: L.ByteString -> Either MutationError Value
+    checkBytes b = either (const (Left InvalidJson)) Right (eitherDecode b)
+mutationAtomic :: FilePath -> L.ByteString -> IO ()
+mutationAtomic path bytes = mutationSafe path >> atomic path bytes
+mutationScan :: MutationConfig -> Maybe Integer -> IO (Integer, Integer)
+mutationScan c stop = do
+  let p = mutationRoot c </> mutationLogName mutationConstants
+  mutationSafe p
+  exists <- doesFileExist p
+  if not exists then pure (0,0) else withBinaryFile p ReadMode (readChunk 0 0 0 [])
+  where
+  lineLimit = 3*mutationLimitOf c+4096
+  readChunk n pos size parts h = do
+    let amount = maybe 32768 (fromInteger . min 32768 . max 0 . subtract pos) stop
+    chunk <- B.hGetSome h amount
+    if B.null chunk then
+      if size == 0 && maybe True (==pos) stop then pure (n,pos) else E.throwIO CorruptLog
+    else consume n pos size parts chunk h
+  consume n pos size parts chunk h = do
+    let (prefix,suffix) = B.break (==10) chunk
+        size' = size+B.length prefix
+        pos' = pos+fromIntegral (B.length prefix)
+    when (size' > lineLimit) (E.throwIO CorruptLog)
+    if B.null suffix then readChunk n pos' size' (prefix:parts) h else do
+      r <- either E.throwIO pure (decodeRecord (L.fromStrict (B.concat (reverse (prefix:parts)))))
+      unless (mutationSequenceNumber r == n+1) (E.throwIO CorruptLog)
+      let rest = B.drop 1 suffix
+      if B.null rest then readChunk (n+1) (pos'+1) 0 [] h
+      else consume (n+1) (pos'+1) 0 [] rest h
+mutationRecoverLocked :: MutationConfig -> IO ()
+mutationRecoverLocked c = do
+  let jp = mutationRoot c </> mutationJournalName mutationConstants; lp = mutationRoot c </> mutationLogName mutationConstants
+  mutationSafe jp; mutationSafe lp
+  yes <- doesFileExist jp
+  unless yes $ void (mutationScan c Nothing)
+  when yes $ do
+    b <- mutationBounded jp (6*mutationLimitOf c+16384)
+    (off,r,bytes) <- either (const (E.throwIO CorruptJournal)) pure $ eitherDecode b >>= parseEither (withObject "pending" $ \o -> do
+      off <- o .: "offset"; (rv::Value) <- o .: "record"; txt <- o .: "targetBytes"
+      r <- either (const (fail "record")) pure (decodeRecord (encode rv))
+      pure (off,r,fmap (L.fromStrict . TE.encodeUtf8) txt))
+    unless (off >= 0 && traverse (`mutationCheck` c) bytes == Right (mutationReplacement r)) (E.throwIO CorruptJournal)
+    (n,end) <- mutationScan c (Just off)
+    unless (end == off && mutationSequenceNumber r == n+1) (E.throwIO CorruptJournal)
+    old <- mutationPrior c (mutationFileName r)
+    unless (old == mutationBefore r || old == mutationDesired (mutationReplacement r)) (E.throwIO CorruptJournal)
+    exists <- doesFileExist lp
+    tailBytes <- if exists then withBinaryFile lp ReadMode $ \h -> hSeek h AbsoluteSeek off >> L.fromStrict <$> B.hGet h (fromIntegral (L.length (mutationLine r))+1) else pure ""
+    unless (tailBytes == L.take (L.length tailBytes) (mutationLine r) && L.length tailBytes <= L.length (mutationLine r)) (E.throwIO CorruptLog)
+    case bytes of
+      Just payload -> mutationAtomic (mutationRoot c </> mutationFileName r) payload
+      Nothing -> when (mutationPresent old) (removeFile (mutationRoot c </> mutationFileName r))
+    withBinaryFile lp ReadWriteMode $ \h -> hSetFileSize h off >> hSeek h AbsoluteSeek off >> L.hPut h (mutationLine r) >> hFlush h
+    removeFile jp
+
+mutationConfig :: FilePath -> MutationConfig
+mutationConfig root = MutationConfig root (MutationByteLimit (mutationDefaultMaxBytes mutationConstants))
+writeMutable :: FilePath -> L.ByteString -> IO ()
+writeMutable path bytes = commitFile (mutationConfig (takeDirectory path)) (takeFileName path) bytes >>= either (fail . show) pure
+removeMutable :: FilePath -> IO ()
+removeMutable path = deleteFile (mutationConfig (takeDirectory path)) (takeFileName path) >>= either (fail . show) pure
+recoverMutations :: FilePath -> IO ()
+recoverMutations root = recover (mutationConfig root) >>= either (fail . show) pure
+recoverMutationsIfPending :: FilePath -> IO ()
+recoverMutationsIfPending root = do
+  pending <- doesFileExist (root </> mutationJournalName mutationConstants)
+  when pending (recoverMutations root)

@@ -1,0 +1,128 @@
+# Exact reader fixture inputs. These do not test the producer.
+
+[cases.history]
+kind = "user"
+covers = ["PageMatches", "PerFileSnapshot"]
+[[cases.history.steps]]
+action = "http"
+path = "/diffs"
+select = ""
+expected = "{\"entries\":[],\"next\":0,\"last\":0,\"hasMore\":false}"
+[[cases.history.steps]]
+action = "write"
+file = "ontology.json"
+input = "{\"a\":1}"
+[[cases.history.steps]]
+action = "write"
+file = "state.json"
+input = "{\"calls\":[]}"
+[[cases.history.steps]]
+action = "write"
+file = "diffs.jsonl"
+input = "{\"seq\":1,\"tx\":\"1\",\"at\":0,\"file\":\"ontology.json\",\"before\":{\"present\":false,\"value\":null},\"patch\":[{\"op\":\"add\",\"path\":\"\",\"value\":null}]}\n{\"seq\":2,\"tx\":\"2\",\"at\":0,\"file\":\"ontology.json\",\"before\":{\"present\":true,\"value\":null},\"patch\":[{\"op\":\"replace\",\"path\":\"\",\"value\":{\"a\":1}}]}\n{\"seq\":3,\"tx\":\"3\",\"at\":0,\"file\":\"state.json\",\"before\":{\"present\":false,\"value\":null},\"patch\":[{\"op\":\"add\",\"path\":\"\",\"value\":{\"calls\":[]}}]}\n"
+[[cases.history.steps]]
+action = "http"
+path = "/diffs"
+select = "entries"
+expected = "[{\"seq\":1,\"tx\":\"1\",\"at\":0,\"file\":\"ontology.json\",\"before\":{\"present\":false,\"value\":null},\"patch\":[{\"op\":\"add\",\"path\":\"\",\"value\":null}]},{\"seq\":2,\"tx\":\"2\",\"at\":0,\"file\":\"ontology.json\",\"before\":{\"present\":true,\"value\":null},\"patch\":[{\"op\":\"replace\",\"path\":\"\",\"value\":{\"a\":1}}]}]"
+[[cases.history.steps]]
+action = "http"
+path = "/diffs"
+select = "next"
+expected = "2"
+[[cases.history.steps]]
+action = "http"
+path = "/diffs"
+select = "last"
+expected = "3"
+[[cases.history.steps]]
+action = "http"
+path = "/diffs"
+select = "hasMore"
+expected = "true"
+[[cases.history.steps]]
+action = "http"
+path = "/diffs?after=2"
+select = "entries"
+expected = "[{\"seq\":3,\"tx\":\"3\",\"at\":0,\"file\":\"state.json\",\"before\":{\"present\":false,\"value\":null},\"patch\":[{\"op\":\"add\",\"path\":\"\",\"value\":{\"calls\":[]}}]}]"
+[[cases.history.steps]]
+action = "http"
+path = "/diffs?after=2"
+select = "next"
+expected = "3"
+[[cases.history.steps]]
+action = "http"
+path = "/diffs?after=3"
+select = "entries"
+expected = "[]"
+[[cases.history.steps]]
+action = "http"
+path = "/snapshot"
+select = "files/ontology.json/value"
+expected = "{\"a\":1}"
+[[cases.history.steps]]
+action = "http"
+path = "/snapshot"
+select = "consistency"
+expected = "\"per-file\""
+[[cases.history.steps]]
+action = "saveLog"
+[[cases.history.steps]]
+action = "http"
+path = "/snapshot"
+select = ""
+[[cases.history.steps]]
+action = "http"
+path = "/diffs"
+select = ""
+[[cases.history.steps]]
+action = "sameLog"
+[cases.brain_git]
+kind = "user"
+covers = ["BrainRoute", "RevisionLimit", "GitArguments"]
+[[cases.brain_git.steps]]
+action = "git"
+[[cases.brain_git.steps]]
+action = "http"
+path = "/brain"
+select = "source"
+expected = "\"module Brain where\\nanswer :: Int\\nanswer = 2\\n\""
+[[cases.brain_git.steps]]
+action = "http"
+path = "/revisions"
+select = "revisions/0/subject"
+expected = "\"second\""
+[[cases.brain_git.steps]]
+action = "http"
+path = "/revisions"
+select = "revisions/1/subject"
+expected = "\"first\""
+[[cases.brain_git.steps]]
+action = "http"
+path = "/diff?from={first}&to={last}"
+select = ""
+contains = "-answer = 1"
+[[cases.brain_git.steps]]
+action = "http"
+path = "/diff?from={first}&to={last}"
+select = ""
+contains = "+answer = 2"
+[cases.deletion]
+kind = "user"
+covers = ["PageMatches", "SnapshotRoute"]
+[[cases.deletion.steps]]
+action = "write"
+file = "diffs.jsonl"
+input = "{\"seq\":1,\"tx\":\"1\",\"at\":0,\"file\":\"ontology.json\",\"before\":{\"present\":false,\"value\":null},\"patch\":[{\"op\":\"add\",\"path\":\"\",\"value\":null}]}\n{\"seq\":2,\"tx\":\"2\",\"at\":0,\"file\":\"ontology.json\",\"before\":{\"present\":true,\"value\":null},\"patch\":[{\"op\":\"remove\",\"path\":\"\"}]}\n"
+[[cases.deletion.steps]]
+action = "http"
+path = "/diffs?after=1"
+select = "entries/0/patch"
+expected = "[{\"op\":\"remove\",\"path\":\"\"}]"
+[[cases.deletion.steps]]
+action = "http"
+path = "/snapshot"
+select = "files/ontology.json/status"
+expected = "\"missing\""
+[environment]
+transport = "localhost HTTP"

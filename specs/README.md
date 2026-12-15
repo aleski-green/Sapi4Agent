@@ -1,5 +1,57 @@
 # Sapi4Agent verification
 
+## Agent explorer specifications
+
+The reader specification lives in `modules/microservices/localhost/agentServer/`:
+`agentServer.spec.lean`, `agentServer.contract.lean`, `agentServer.test.lean`,
+`agentServer._.hs`, and `fixtures/agentServer/{user,falls,edge}.toml`.
+The existing `sapi4agent` specification owns mutation logging and the persisted
+`diffs.jsonl` record schema, under its `MutationLog` namespace. This namespace is
+part of the existing service specification, not a separate module or executable.
+The reader imports that schema; the producer does not depend on the reader.
+
+The reader serves current allowlisted JSON files, committed mutation history,
+brain source and brain Git revisions/diffs to the existing explorer. It binds
+localhost, accepts GET only and never repairs journals or writes agent files.
+Its snapshots are sampled per file and do not establish agent liveness or slot
+occupancy. `diffs.jsonl` tracks physical per-file changes, including compensating
+rollback writes; it does not claim multi-file atomicity or pre-install history.
+
+Build the specifications from this directory:
+
+```sh
+lake build
+lake env lean --run modules/microservices/localhost/sapi4agent/sapi4agent.test.lean --check
+lake build agent-server-verify
+```
+
+Once a conforming reader implementation exists, run its black-box fixture suite:
+
+```sh
+lake exe agent-server-verify /absolute/path/to/agentServer modules/microservices/localhost/agentServer/fixtures/agentServer 18763
+```
+
+The reader executable takes `ROOT HTML PORT MAX_BYTES PAGE_SIZE`. The fixture
+runner supplies a disposable directory, HTML and limits; it requires Git and
+POSIX `ln` for the symlink case. Its seven cases seed exact JSON/log bytes and
+check HTTP pagination, preserved null/delete history, brain source/Git diffs,
+pending-journal responses, invalid requests, corrupt logs and path/origin checks.
+Seeded files are test inputs, not a simulated producer or proof of writer behavior.
+The two added offline producer model checks cover record validity, presence,
+no-ops and sequence identity. They do not test disk writes or crash recovery.
+
+Validation of the specifications: fixture/lake TOML syntax, fixture action
+references and patch whitespace were checked. Lean elaboration and execution
+were not run because Lean/Lake is unavailable in the editing environment.
+The mutation writer is now implemented inside `implementation/sapi4agent.hs`.
+Its separate deterministic Haskell integration suite is documented in the root
+README and exercises real files, recovery states and concurrent writers without
+an LLM. Reader implementation, full filesystem read-only enforcement, Git
+time/output limits and browser behavior remain unverified. A successful model
+check alone must not be reported as passing those requirements.
+
+## Existing agent verification
+
 Run from `specs/` with Lean 4, Lake, Git and GHC on PATH. Build the foreground service executable from [sapi4agent.hs](../implementation/sapi4agent.hs) first.
 
 ```powershell

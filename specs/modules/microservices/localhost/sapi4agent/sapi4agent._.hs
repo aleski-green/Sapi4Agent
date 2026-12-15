@@ -267,3 +267,38 @@ processEvent :: Runtime -> TriggerEvent -> IO ()
 pulseOnce :: Runtime -> IO ()
 recordPeriodicReview :: Runtime -> PeriodicAssessment -> IO ()
 recoverStats :: FilePath -> IO ()
+
+-- Internal mutation logging declarations in sapi4agent.hs.
+newtype MutationByteLimit = MutationByteLimit Int
+data MutationConfig = MutationConfig { mutationRoot :: FilePath, mutationMaxBytes :: MutationByteLimit }
+data MutationError = InvalidJson | TooLarge | Forbidden | CorruptJournal | CorruptLog | IoFailure deriving (Eq, Show)
+data MutationPriorValue = MutationPriorValue { mutationPresent :: Bool, mutationValue :: Value } deriving (Eq, Show)
+data MutationRecord = MutationRecord { mutationSequenceNumber :: Integer, mutationTransactionId :: String, mutationTimestampMs :: Integer, mutationFileName :: FilePath, mutationBefore :: MutationPriorValue, mutationReplacement :: Maybe Value } deriving (Eq, Show)
+data MutationPending = MutationPending { mutationOffset :: Integer, mutationRecord :: MutationRecord, mutationTargetBytes :: Maybe L.ByteString }
+data MutationConstants = MutationConstants { mutationTrackedFiles :: [FilePath], mutationLogName :: FilePath, mutationJournalName :: FilePath, mutationLockName :: FilePath, mutationDefaultMaxBytes :: Int }
+mutationConstants :: MutationConstants
+parseMutationConfig :: FilePath -> String -> Either MutationError MutationConfig
+encodeRecord :: MutationRecord -> L.ByteString
+decodeRecord :: L.ByteString -> Either MutationError MutationRecord
+mutationDesired :: Maybe Value -> MutationPriorValue
+mutationLimitOf :: MutationConfig -> Int
+mutationCheck :: L.ByteString -> MutationConfig -> Either MutationError Value
+mutationLine :: MutationRecord -> L.ByteString
+commitFile :: MutationConfig -> FilePath -> L.ByteString -> IO (Either MutationError ())
+deleteFile :: MutationConfig -> FilePath -> IO (Either MutationError ())
+mutationMutate :: MutationConfig -> FilePath -> Maybe L.ByteString -> Maybe Value -> IO ()
+mutationApplyLocked :: MutationConfig -> FilePath -> Maybe L.ByteString -> Maybe Value -> IO ()
+recover :: MutationConfig -> IO (Either MutationError ())
+mutationGuarded :: IO a -> IO (Either MutationError a)
+mutationSafe :: FilePath -> IO ()
+mutationLocked :: MutationConfig -> IO a -> IO a
+mutationBounded :: FilePath -> Int -> IO L.ByteString
+mutationPrior :: MutationConfig -> FilePath -> IO MutationPriorValue
+mutationAtomic :: FilePath -> L.ByteString -> IO ()
+mutationScan :: MutationConfig -> Maybe Integer -> IO (Integer, Integer)
+mutationRecoverLocked :: MutationConfig -> IO ()
+mutationConfig :: FilePath -> MutationConfig
+writeMutable :: FilePath -> L.ByteString -> IO ()
+removeMutable :: FilePath -> IO ()
+recoverMutations :: FilePath -> IO ()
+recoverMutationsIfPending :: FilePath -> IO ()

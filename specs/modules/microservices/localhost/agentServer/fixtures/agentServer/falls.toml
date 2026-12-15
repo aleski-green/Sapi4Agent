@@ -1,0 +1,129 @@
+# Exact reader fixture inputs. These do not test the producer.
+
+[cases.recovery]
+kind = "falls"
+covers = ["PendingUnavailable"]
+[[cases.recovery.steps]]
+action = "write"
+file = "diffs.jsonl"
+input = "{"
+[[cases.recovery.steps]]
+action = "write"
+file = ".diffs.pending.json"
+input = "{}"
+[[cases.recovery.steps]]
+action = "saveLog"
+[[cases.recovery.steps]]
+action = "http"
+path = "/snapshot"
+select = ""
+status = 503
+[[cases.recovery.steps]]
+action = "http"
+path = "/diffs"
+select = ""
+status = 503
+[[cases.recovery.steps]]
+action = "sameLog"
+[[cases.recovery.steps]]
+action = "file"
+file = ".diffs.pending.json"
+expected = "{}"
+[[cases.recovery.steps]]
+action = "remove"
+file = ".diffs.pending.json"
+[[cases.recovery.steps]]
+action = "write"
+file = ".pending.json"
+input = "{}"
+[[cases.recovery.steps]]
+action = "http"
+path = "/snapshot"
+select = ""
+status = 503
+[[cases.recovery.steps]]
+action = "http"
+path = "/diffs"
+select = ""
+status = 503
+[cases.inputs]
+kind = "falls"
+covers = ["ErrorStatus", "GetOnly", "CursorBound"]
+[[cases.inputs.steps]]
+action = "http"
+path = "/brain"
+select = ""
+status = 404
+[[cases.inputs.steps]]
+action = "http"
+path = "/revisions"
+select = "revisions"
+expected = "[]"
+[[cases.inputs.steps]]
+action = "http"
+path = "/missing"
+select = ""
+status = 404
+[[cases.inputs.steps]]
+action = "http"
+path = "/snapshot"
+select = ""
+method = "POST"
+status = 405
+[[cases.inputs.steps]]
+action = "http"
+path = "/diffs?after=-1"
+select = ""
+status = 400
+[[cases.inputs.steps]]
+action = "http"
+path = "/diffs?after=cat"
+select = ""
+status = 400
+[[cases.inputs.steps]]
+action = "http"
+path = "/diffs?after=1"
+select = ""
+status = 409
+[[cases.inputs.steps]]
+action = "http"
+path = "/diff?from=--help&to=HEAD"
+select = ""
+status = 400
+[[cases.inputs.steps]]
+action = "http"
+path = "/diff?from=0000000000000000000000000000000000000000&to=0000000000000000000000000000000000000000"
+select = ""
+status = 404
+[[cases.inputs.steps]]
+action = "write"
+file = "ontology.json"
+input = "{bad"
+[[cases.inputs.steps]]
+action = "http"
+path = "/snapshot"
+select = "files/ontology.json/status"
+expected = "\"invalid\""
+[[cases.inputs.steps]]
+action = "missing"
+file = "state.json"
+[[cases.inputs.steps]]
+action = "writeLarge"
+file = "brain.hs"
+count = 1025
+[[cases.inputs.steps]]
+action = "http"
+path = "/brain"
+select = ""
+status = 413
+[[cases.inputs.steps]]
+action = "writeLarge"
+file = "events.json"
+count = 1025
+[[cases.inputs.steps]]
+action = "http"
+path = "/snapshot"
+select = "files/events.json/status"
+expected = "\"too-large\""
+[environment]
+transport = "localhost HTTP"

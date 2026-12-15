@@ -876,6 +876,21 @@ def offline : IO UInt32 := do
         exact decide (CodeReplyAccepted decode raw ok)
       LSpec.expect (unfence fenced == "{\"result\":\"ok\"}" && unfence " {\"a\":1} " == "{\"a\":1}" &&
         accepted fenced true && accepted "{\"a\":1}" true && !accepted "not json" true && accepted "not json" false) "code reply"
+    it "mutation history distinguishes absent values from existing JSON null" do
+      let added : MutationLog.DiffRecord :=
+        ⟨1, "1", 0, .ontology, ⟨false, Lean.Json.null⟩, ⟨.add, some Lean.Json.null⟩⟩
+      let removed : MutationLog.DiffRecord :=
+        ⟨2, "2", 0, .ontology, ⟨true, Lean.Json.null⟩, ⟨.remove, none⟩⟩
+      LSpec.expect (MutationLog.validRecord added && MutationLog.validRecord removed &&
+        !MutationLog.validRecord { added with before := ⟨true, Lean.Json.null⟩ } &&
+        !MutationLog.validRecord { removed with before := ⟨false, Lean.Json.null⟩ }) "presence semantics"
+    it "mutation history rejects semantic no-ops and invalid sequence identity" do
+      let changed : MutationLog.DiffRecord :=
+        ⟨2, "2", 0, .state, ⟨true, Lean.Json.null⟩, ⟨.replace, some (.bool true)⟩⟩
+      LSpec.expect (MutationLog.validRecord changed &&
+        !MutationLog.validRecord { changed with patch := ⟨.replace, some Lean.Json.null⟩ } &&
+        !MutationLog.validRecord { changed with tx := "other" } &&
+        !MutationLog.validRecord { changed with seq := 0, tx := "0" }) "record identity and no-op"
     it "submitted work needs a matching Location" do
       let request : Step := {action := "request", path := "/v1/calls", statuses := [202], id := "c17"}
       let json := "{\"call_id\":\"c17\",\"state\":\"queued\",\"log\":[],\"result\":null}"

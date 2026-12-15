@@ -466,4 +466,89 @@ def ConsolidationReceipt {Snapshot : Type} (before proposed persisted : Snapshot
 def FailedConsolidation {Snapshot : Type} (before persisted : Snapshot) : Prop :=
   SnapshotFailure before persisted
 
+
+namespace MutationLog
+/-
+<?why>preserve file changes across process interruption
+<?what>internal mutation writer in the existing sapi4agent service
+<?how>exclusive lock prepared journal atomic target replacement and recoverable append
+-/
+
+/- Pure code -/
+
+
+/-<contract>internal commitFile ontology.json JSON -> one record in diffs.jsonl and replacement file; unchanged semantic JSON -> no new record-/
+def AllowedName (name : String) : Prop :=
+  name ∈ ["state.json", "ontology.json", "anticipatory.json", "events.json", "review.json"]
+
+/-<contract>{"seq":1,"tx":"1","at":0,"file":"ontology.json","before":{"present":false,"value":null},"patch":[{"op":"add","path":"","value":null}]} -> a valid first null write-/
+def RecordIdentity (record : DiffRecord) : Prop :=
+  let sequenceValid : Prop := 0 < record.seq
+  let transactionValid : Prop := record.tx = toString record.seq
+  sequenceValid ∧ transactionValid
+
+/-<contract>.diffs.pending.json -> {"offset":0,"record":{...},"targetBytes":"UTF8 JSON text"}; targetBytes and root patch value must decode identically-/
+def JournalValue (pending : Pending) (decoded : Option JsonValue) : Prop :=
+  decoded = pending.record.patch.value
+
+/-<contract>internal recover before loading state -> complete the recorded file and line once then remove journal; no pending journal -> no mutations-/
+def CleanRecovery (before after : Observation) : Prop :=
+  before.pending = none → after = before
+
+/-<contract>recovery verifies prefix byte offset sequence tx and compatible partial suffix before changing bytes; conflicting tail -> an error with all bytes preserved-/
+def CorruptRecoveryPreserves (filesBefore filesAfter : FileName → Option ByteArray) : Prop :=
+  ∀ name, name ≠ ".diffs.lock" → filesAfter name = filesBefore name
+
+/-<contract>commit with invalid JSON oversize forbidden filename symlink or corrupt log -> an error; no replacement and no diff append-/
+def SizeBound (config : Config) (replacement : Replacement) : Prop :=
+  replacement.bytes.size ≤ config.maxBytes.val
+
+/-<contract>process crash after preparation -> next recover rolls forward; repeated recover -> same file and same log; abrupt power loss is outside this durability contract-/
+def RecoveryCompletes (pending : Pending) (after : Observation) : Prop :=
+  let fileComplete : Prop := after.file = (match pending.record.patch.value with | some v => ⟨true, v⟩ | none => ⟨false, Lean.Json.null⟩)
+  let logComplete : Prop := after.history.getLast? = some pending.record
+  let journalRemoved : Prop := after.pending = none
+  fileComplete ∧ logComplete ∧ journalRemoved
+
+/-<!security-check>concurrent producer operations cannot interleave journal or log writes-/
+def ExclusiveWriter (activeWriters : Nat) : Prop :=
+  activeWriters ≤ 1
+
+/-<contract>agent compensation writes -> separate records; one record commits one physical file replacement and never claims a multi-file transaction-/
+def FileTransaction (record : DiffRecord) (replacement : Replacement) : Prop :=
+  record.file = replacement.file
+
+/-<contract>if a live replacement fails and both its prior target and log
+boundary remain unchanged, abandon that operation's prepared journal so the
+existing multi-file rollback can proceed. If either changed, retain the journal
+for recovery; never erase a committed record to undo a higher-level operation.-/
+
+/-<contract>internal deleteFile NAME emits remove with no value; missing file deletion is a no-op-/
+def Removal (record : DiffRecord) : Prop :=
+  record.patch.op = .remove → record.before.present = true ∧ record.patch.value = none
+
+/- IO -/
+
+
+/-<contract>agent .lock is held; recover mutation journal before reading mutable
+state or replaying existing .pending.json compensation. All five tracked write
+and rollback-delete paths use this writer. Other atomic writes keep their
+existing behavior. Never reacquire .diffs.lock inside a locked operation.-/
+def RecoveryBeforeState (agentLocked recovered loaded : Bool) : Prop :=
+  loaded = true → agentLocked = true ∧ recovered = true
+
+/-<contract>diffs.jsonl, .diffs.pending.json and .diffs.lock stay outside Git
+alongside existing private runtime files.-/
+def PrivateLogFiles (privateFiles : List String) : Prop :=
+  ["diffs.jsonl", ".diffs.pending.json", ".diffs.lock"].all privateFiles.contains = true
+
+/-<contract>one configured positive byte limit bounds each JSON file, default
+8 MiB. No total log cap or rotation. Reject invalid/oversized JSON before target
+replacement; do not alter file bytes for semantic no-ops. Validate journal offset,
+record sequence, transaction id, target/patch agreement and compatible tail
+before roll-forward. Reject symlink target, log, journal and lock. Process-crash
+recovery is covered; power-loss durability and external writers are not.-/
+
+end MutationLog
+
 end sapi4agent

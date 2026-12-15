@@ -1,0 +1,76 @@
+# Exact reader fixture inputs. These do not test the producer.
+
+[cases.corruption]
+kind = "edge"
+covers = ["ValidHistory"]
+[[cases.corruption.steps]]
+action = "write"
+file = "diffs.jsonl"
+input = "garbage\n"
+[[cases.corruption.steps]]
+action = "saveLog"
+[[cases.corruption.steps]]
+action = "http"
+path = "/diffs"
+select = ""
+status = 409
+[[cases.corruption.steps]]
+action = "sameLog"
+[[cases.corruption.steps]]
+action = "write"
+file = "diffs.jsonl"
+input = "{\"seq\":1,\"tx\":\"1\",\"at\":0,\"file\":\"ontology.json\",\"before\":{\"present\":false,\"value\":null},\"patch\":[{\"op\":\"add\",\"path\":\"\",\"value\":null}]}\n{"
+[[cases.corruption.steps]]
+action = "http"
+path = "/diffs"
+select = "entries"
+expected = "[{\"seq\":1,\"tx\":\"1\",\"at\":0,\"file\":\"ontology.json\",\"before\":{\"present\":false,\"value\":null},\"patch\":[{\"op\":\"add\",\"path\":\"\",\"value\":null}]}]"
+[[cases.corruption.steps]]
+action = "write"
+file = "diffs.jsonl"
+input = "{\"seq\":1,\"tx\":\"1\",\"at\":0,\"file\":\"ontology.json\",\"before\":{\"present\":false,\"value\":null},\"patch\":[{\"op\":\"add\",\"path\":\"\",\"value\":null}]}\n{\"seq\":3,\"tx\":\"3\",\"at\":0,\"file\":\"state.json\",\"before\":{\"present\":false,\"value\":null},\"patch\":[{\"op\":\"add\",\"path\":\"\",\"value\":{\"calls\":[]}}]}\n"
+[[cases.corruption.steps]]
+action = "http"
+path = "/diffs"
+select = ""
+status = 409
+[cases.isolation]
+kind = "edge"
+covers = ["SameOrigin", "ReadOnly"]
+[[cases.isolation.steps]]
+action = "write"
+file = "ontology.json"
+input = "null"
+[[cases.isolation.steps]]
+action = "write"
+file = "diffs.jsonl"
+input = "{\"seq\":1,\"tx\":\"1\",\"at\":0,\"file\":\"ontology.json\",\"before\":{\"present\":false,\"value\":null},\"patch\":[{\"op\":\"add\",\"path\":\"\",\"value\":null}]}\n"
+[[cases.isolation.steps]]
+action = "saveLog"
+[[cases.isolation.steps]]
+action = "http"
+path = "/snapshot"
+select = ""
+origin = "https://evil.invalid"
+status = 403
+[[cases.isolation.steps]]
+action = "http"
+path = "/snapshot"
+select = ""
+host = "evil.invalid"
+status = 403
+[[cases.isolation.steps]]
+action = "remove"
+file = "ontology.json"
+[[cases.isolation.steps]]
+action = "symlink"
+file = "ontology.json"
+[[cases.isolation.steps]]
+action = "http"
+path = "/snapshot"
+select = ""
+status = 403
+[[cases.isolation.steps]]
+action = "sameLog"
+[environment]
+transport = "localhost HTTP"
