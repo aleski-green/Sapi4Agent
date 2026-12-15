@@ -1,123 +1,348 @@
-<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sapi4 Explorer</title><style>
-:root{color-scheme:light dark;font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:light-dark(#262626,#e6e6e6);background:light-dark(#f6f6f6,#161616);--line:light-dark(#e6e6e6,#363636);--surface:light-dark(#f5f5f5,#222);--muted:light-dark(#777,#999);--green:light-dark(#16845b,#61c69a)}*{box-sizing:border-box}body{margin:0;padding:18px 12px}#s4{max-width:850px;margin:auto;background:light-dark(#fff,#1b1b1b);border:1px solid light-dark(#ddd,#414141);border-radius:13px;position:relative;padding:8px}button,input,select{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0;padding:4px 7px;border-radius:6px}button:hover{background:var(--surface)}button:disabled{opacity:.35;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #23a36d;outline-offset:2px}.header{height:27px;display:flex;align-items:center;gap:7px}.spacer{flex:1}.dot{width:6px;height:6px;border-radius:50%;background:#23a36d}.header button{height:27px;min-width:30px}.tabs{display:flex;justify-content:space-between;gap:3px;margin:5px 0}.tabs button{flex:1;padding:6px 4px;font-size:12px}.tabs .active,.selected{background:light-dark(#292929,#ddd);color:light-dark(#fff,#222)}.bar{display:flex;align-items:center;gap:5px;margin:5px 0}input,select{min-width:0;flex:1;border:1px solid var(--line);background:transparent;border-radius:7px;padding:7px 9px;outline:none}input:focus{border-color:#23a36d}select{font-size:11px;padding:5px 8px}.smallbtn{border:1px solid var(--line);font-size:11px;padding:6px 9px;white-space:nowrap}.body{border-top:1px solid var(--line);min-height:220px;max-height:calc(100dvh - 190px);overflow:auto;margin-top:7px;padding:5px 0;scrollbar-width:thin}.event{display:flex;align-items:flex-start;gap:8px;padding:7px 1px}.stamp{font:10px/1.5 ui-monospace,monospace;color:var(--muted);padding-top:1px}.eventbody{flex:1;min-width:0}.muted{color:var(--muted);font-size:11px}.kind{color:var(--muted);font-size:10px;margin-bottom:2px}.pulse{color:var(--green)}.counter{background:var(--surface);border:1px solid var(--line);padding:3px 6px;font-size:11px;white-space:nowrap}.code{font:11.5px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--surface);border-radius:6px;padding:11px 9px;overflow-x:auto;tab-size:2}.codeblock{margin:0 0 18px;white-space:pre;width:max-content;min-width:100%;scroll-margin:8px}.codeblock:last-child{margin-bottom:0}.type{color:light-dark(#096e6b,#7dd4c6)}.fn{color:light-dark(#6941b0,#c5a4ff)}.kw{color:light-dark(#ba3588,#ef97cc)}.op{color:light-dark(#4c608a,#98afdc)}mark{background:light-dark(#f8e1a0,#735b20);color:inherit}.plus{color:light-dark(#0b783e,#83d7a5);background:light-dark(#e1f5e9,#1e3829)}.minus{color:light-dark(#b52a2a,#ef9292);background:light-dark(#fbe4e4,#402629)}.diffline{display:block;min-width:100%;padding:0 3px}.marker{display:inline-block;width:14px;color:var(--muted)}.diffbox{background:var(--surface);font:11px/1.6 ui-monospace,monospace;white-space:pre-wrap;border-radius:5px;padding:6px;margin-top:3px;overflow-wrap:anywhere}.pagination{height:23px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;margin-top:4px;font-size:11px;color:var(--muted)}.pages{display:flex;align-items:center;gap:1px}.pages button{width:23px;height:22px;display:grid;place-items:center;padding:0}.pdot{width:8px;height:8px;border:1px solid #999;border-radius:50%}.pdot.on{background:#16a34a;border-color:#16a34a}.slots{position:absolute;right:9px;top:39px;width:260px;z-index:5;background:light-dark(#fff,#242424);border:1px solid var(--line);border-radius:9px;box-shadow:0 8px 30px #0002;padding:12px}.slot{display:flex;align-items:flex-start;gap:8px;padding:9px 0;border-top:1px solid var(--line)}.slothead{display:flex;justify-content:space-between;margin-bottom:10px}.slotmeter{display:flex;gap:5px;margin-bottom:8px}.slotmeter span{height:4px;flex:1;border-radius:3px;background:var(--line)}.slotmeter .busy{background:#23a36d}.tree{font:11px/1.8 ui-monospace,monospace;background:var(--surface);padding:8px;border-radius:5px;max-height:175px;overflow:auto;margin:5px 0}.tree details{margin-left:12px}.tree summary{cursor:pointer}.treeleaf{margin-left:15px;color:light-dark(#207b63,#8dcdb9);overflow-wrap:anywhere}[hidden]{display:none!important}.demo{max-width:850px;margin:7px auto 0;text-align:center;font-size:10px;color:var(--muted)}@media(max-width:480px){body{padding:6px}.body{max-height:calc(100dvh - 180px)}.code{font-size:11px}.slots{max-width:calc(100% - 18px)}}
-</style><main id="s4"><div class="header"><strong>Sapi4 Explorer</strong><span class="spacer"></span><button id="pause" aria-pressed="false">Pause</button></div><nav class="tabs" aria-label="Explorer views"><button data-tab="Calls">Calls</button><button data-tab="Brain">Brain</button><button data-tab="Memo">Memo</button><button data-tab="Diffs">Diffs</button></nav><p class="muted">Read only · Per-file consistency · Activity and execution slots unavailable</p><p id="error" role="status" aria-live="polite"></p><p id="loaded" class="muted"></p><div class="bar" id="controls"></div><div class="body"><pre class="code" id="display"></pre></div></main>
+<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Sapi4 Explorer</title>
+<style>
+:root{color-scheme:light dark;font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:light-dark(#262626,#e6e6e6);background:light-dark(#f6f6f6,#161616);--line:light-dark(#e6e6e6,#363636);--surface:light-dark(#f5f5f5,#222);--muted:light-dark(#777,#999);--green:light-dark(#16845b,#61c69a)}*{box-sizing:border-box}body{margin:0;padding:18px 12px}#s4{max-width:850px;margin:auto;background:light-dark(#fff,#1b1b1b);border:1px solid light-dark(#ddd,#414141);border-radius:13px;position:relative;padding:8px}button,input,select{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0;padding:4px 7px;border-radius:6px}button:hover{background:var(--surface)}button:disabled{opacity:.35;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #23a36d;outline-offset:2px}.header{height:27px;display:flex;align-items:center;gap:7px}.spacer{flex:1}.dot{width:6px;height:6px;border-radius:50%;background:#23a36d}.header button{height:27px;min-width:30px}.tabs{display:flex;justify-content:space-between;gap:3px;margin:5px 0}.tabs button{flex:1;padding:6px 4px;font-size:12px}.tabs .active,button.selected{background:light-dark(#292929,#ddd);color:light-dark(#fff,#222)}.bar{display:flex;align-items:center;gap:5px;margin:5px 0}input,select{min-width:0;flex:1;border:1px solid var(--line);background:transparent;border-radius:7px;padding:7px 9px;outline:none}input:focus{border-color:#23a36d}select{font-size:11px;padding:5px 8px}.smallbtn{border:1px solid var(--line);font-size:11px;padding:6px 9px;white-space:nowrap}.body{border-top:1px solid var(--line);min-height:220px;max-height:calc(100dvh - 190px);overflow:auto;margin-top:7px;padding:5px 0;scrollbar-width:thin}.event{display:flex;align-items:flex-start;gap:8px;padding:7px 1px}.stamp{font:10px/1.5 ui-monospace,monospace;color:var(--muted);padding-top:1px}.eventbody{flex:1;min-width:0}.muted{color:var(--muted);font-size:11px}.kind{color:var(--muted);font-size:10px;margin-bottom:2px}.pulse{color:var(--green)}.counter{background:var(--surface);border:1px solid var(--line);padding:3px 6px;font-size:11px;white-space:nowrap}.code{font:11.5px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--surface);border-radius:6px;padding:11px 9px;overflow-x:auto;tab-size:2}.codeblock{margin:0 0 18px;white-space:pre;width:max-content;min-width:100%;scroll-margin:8px}.codeblock:last-child{margin-bottom:0}.type{color:light-dark(#096e6b,#7dd4c6)}.fn{color:light-dark(#6941b0,#c5a4ff)}.kw{color:light-dark(#ba3588,#ef97cc)}.op{color:light-dark(#4c608a,#98afdc)}mark{background:light-dark(#f8e1a0,#735b20);color:inherit}.plus{color:light-dark(#0b783e,#83d7a5);background:light-dark(#e1f5e9,#1e3829)}.minus{color:light-dark(#b52a2a,#ef9292);background:light-dark(#fbe4e4,#402629)}.diffline{display:block;min-width:100%;padding:0 3px}.marker{display:inline-block;width:14px;color:var(--muted)}.diffbox{background:var(--surface);font:11px/1.6 ui-monospace,monospace;white-space:pre-wrap;border-radius:5px;padding:6px;margin-top:3px;overflow-wrap:anywhere}.pagination{height:23px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;margin-top:4px;font-size:11px;color:var(--muted)}.pages{display:flex;align-items:center;gap:1px}.pages button{width:23px;height:22px;display:grid;place-items:center;padding:0}.pdot{width:8px;height:8px;border:1px solid #999;border-radius:50%}.pdot.on{background:#16a34a;border-color:#16a34a}.slots{position:absolute;right:9px;top:39px;width:260px;z-index:5;background:light-dark(#fff,#242424);border:1px solid var(--line);border-radius:9px;box-shadow:0 8px 30px #0002;padding:12px}.slot{display:flex;align-items:flex-start;gap:8px;padding:9px 0;border-top:1px solid var(--line)}.slothead{display:flex;justify-content:space-between;margin-bottom:10px}.slotmeter{display:flex;gap:5px;margin-bottom:8px}.slotmeter span{height:4px;flex:1;border-radius:3px;background:var(--line)}.slotmeter .busy{background:#23a36d}.tree{font:11px/1.8 ui-monospace,monospace;background:var(--surface);padding:8px;border-radius:5px;max-height:175px;overflow:auto;margin:5px 0}.tree details{margin-left:12px}.tree summary{cursor:pointer}.treeleaf{margin-left:15px;color:light-dark(#207b63,#8dcdb9);overflow-wrap:anywhere}[hidden]{display:none!important}.demo{max-width:850px;margin:7px auto 0;text-align:center;font-size:10px;color:var(--muted)}@media(max-width:480px){body{padding:6px}.body{max-height:calc(100dvh - 180px)}.code{font-size:11px}.slots{max-width:calc(100% - 18px)}}
+.eventbody{overflow-wrap:anywhere;white-space:pre-wrap}.pages{max-width:68%;overflow:auto}.empty{padding:14px 5px}.codeblock{line-height:1.65}.demo{overflow-wrap:anywhere}#dot{background:var(--muted)}
+</style></head><body><main id="s4">
+<div class="header"><button id="pause" title="Pause polling" aria-label="Pause">Ⅱ</button><span class="dot" id="dot"></span><svg width="36" height="15" viewBox="0 0 60 24" aria-hidden="true"><path id="wave" d="M0 12 H12 L18 2 L24 22 L30 12 H42 L48 2 L54 22 L60 12" fill="none" stroke="#23a36d" stroke-width="1.8"/></svg><div class="spacer"></div><button id="agencies" aria-label="Agency slots" aria-expanded="false"><svg width="23" height="22" viewBox="0 0 24 24" fill="currentColor"><circle cx="8" cy="8" r="2.2"/><circle cx="16" cy="8" r="2.2"/><circle cx="8" cy="16" r="2.2"/><circle cx="16" cy="16" r="2.2"/></svg></button></div>
+<div id="slots" class="slots" hidden><div class="slothead"><strong>Agency slots</strong><span class="muted">Unavailable</span></div><div class="muted">Execution slots are not recorded in the agent files.</div></div>
+<nav class="tabs" id="tabs" aria-label="Explorer tabs"></nav><div class="bar"><input id="input" autocomplete="off" aria-label="Search"><button class="smallbtn" id="submit"></button></div><div class="bar" id="selectorbar"><select id="selector" aria-label="File or function"></select><button id="inspect" class="smallbtn"></button></div><div class="bar" id="comparebar" hidden><select id="revision" aria-label="Compare previous revision"></select><select id="to" aria-label="Compare to revision"></select><button class="smallbtn" id="copy">Copy</button></div><div class="tree" id="tree" hidden></div><div class="body" id="body"></div><div class="pagination" id="pagination" hidden></div>
+</main><div class="demo">Read only · <span id="status" role="status">Loading…</span></div>
 <script>
-"use strict";
+(() => {
+'use strict';
 const $ = id => document.getElementById(id);
-const names = ['state.json', 'ontology.json', 'anticipatory.json', 'events.json', 'review.json'];
-let tab = 'Calls', paused = false, busy = false, cursor = 0, history = [];
-let snapshot = {}, source = '', revisions = [], memo = 'ontology.json', fn = '';
-let from = '', to = '', gitDiff = '', compareVersion = 0, hasMore = false;
+const files = ['ontology.json','anticipatory.json','state.json','events.json','review.json'];
+let changes = [];
 const errors = new Map();
-
+let tab = 'Brain', file = files[0], query = '', page = 0, tree = false, diff = false;
+let source = '', sections = [], names = new Set(), snapshot = {}, revisions = [];
+let comparison = '', version = 0, paused = false, busy = false, cursor = 0, more = false;
+const esc = value => String(value).replace(/[&<>"']/g, c =>
+  ({'&':'&amp;', '<':'&lt;', '>':'&gt;', '"':'&quot;', "'":'&#39;'}[c]));
+const matches = text => String(text).toLowerCase().includes(query.toLowerCase());
+const empty = text => '<div class="muted empty">'+esc(text)+'</div>';
+function mark(value) {
+  const text = String(value);
+  if (!query) return esc(text);
+  const re = new RegExp(query.replace(/[.*+?^$()|[\]\\]/g, '\\$&'), 'gi');
+  let pos = 0, html = '';
+  for (const match of text.matchAll(re)) {
+    html += esc(text.slice(pos, match.index))+'<mark>'+esc(match[0])+'</mark>';
+    pos = match.index + match[0].length;
+  }
+  return html + esc(text.slice(pos));
+}
+function highlight(text) {
+  return text.split(/(\b[A-Za-z_][\w']*|::|->|=>|<-|[=|<>])/g).map(token => {
+    const kind = /^[A-Z]/.test(token) ? 'type' : names.has(token) ? 'fn' :
+      /^(module|where|otherwise|filter|map|foldl'|let|in|import|qualified|as|data|type|newtype|case|of|do|if|then|else|deriving|instance)$/.test(token) ? 'kw' :
+      /^(::|->|=>|<-|[=|<>])$/.test(token) ? 'op' : '';
+    return kind ? '<span class="'+kind+'">'+mark(token)+'</span>' : mark(token);
+  }).join('');
+}
+function splitSource() {
+  const starts = [...source.matchAll(/^([a-z_][\w']*)[ \t]*::/gm)];
+  names = new Set(starts.map(m => m[1]));
+  sections = [{name:'brain.hs', index:0}, ...starts.map(m => ({name:m[1], index:m.index}))];
+  sections.forEach((section,i) => {
+    section.text = source.slice(section.index, sections[i+1]?.index).trimEnd();
+  });
+}
+function brain() {
+  $('pagination').hidden = true;
+  let html = '';
+  if (diff) {
+    if (!comparison) {
+      $('body').innerHTML = empty(revisions.length < 2 ? 'Two committed brain.hs revisions are needed.' :
+        errors.get('diff') || (comparing ? 'Comparing revisions…' : 'No changes between these revisions.'));
+      return;
+    }
+    let hunk = false;
+    const lines = comparison.split('\n').filter(matches);
+    if (!lines.length) { $('body').innerHTML = empty('No matching lines'); return; }
+    html = '<pre class="codeblock"><code>'+lines.map(line => {
+      if (/^@@/.test(line)) hunk = true;
+      const sign = hunk || query ? line[0] : '';
+      const kind = sign === '+' ? 'plus' : sign === '-' ? 'minus' : '';
+      return '<span class="diffline '+kind+'">'+highlight(line)+'</span>';
+    }).join('')+'</code></pre>';
+  } else {
+    html = sections.map((section,i) => section.text && matches(section.text) ?
+      '<pre class="codeblock" id="section-'+i+'"><code>'+highlight(section.text)+'</code></pre>' : '').join('');
+  }
+  $('body').innerHTML = html ? '<div class="code">'+html+'</div>' :
+    empty(query ? 'No matching functions' : 'Brain source unavailable');
+}
+function jump() {
+  const i = Number($('selector').value);
+  if (diff) {
+    const name = sections[i]?.name;
+    const line = [...$('body').querySelectorAll('.diffline')].find(el =>
+      el.textContent.replace(/^[-+ ]/,'').startsWith(name+' '));
+    if (i && !line) { $('status').textContent = 'No visible diff lines for '+name; return; }
+    if (i) line.scrollIntoView({block:'nearest'}); else $('body').scrollTop = 0;
+    return;
+  }
+  if (!$('section-'+i) && query) { query = $('input').value = ''; brain(); }
+  const target = $('section-'+i);
+  $('body').scrollTop = target ? $('body').scrollTop + target.getBoundingClientRect().top -
+    $('body').getBoundingClientRect().top - 7 : 0;
+}
+function jsonTree(key, value, path = '$', showAll = false) {
+  const found = showAll || !query || matches(key);
+  if (value !== null && typeof value === 'object') {
+    const entries = Object.entries(value);
+    const children = entries.map(([k,v]) => jsonTree(k,v,path+'/'+encodeURIComponent(k),found)).join('');
+    if (!found && !children) return '';
+    const count = Array.isArray(value) ? '['+entries.length+']' : '{'+entries.length+'}';
+    return '<details data-path="'+esc(path)+'" '+(query || path==='$' ? 'open' : '')+'><summary>'+
+      mark(key)+' <span class="muted">'+count+'</span></summary>'+children+'</details>';
+  }
+  const text = JSON.stringify(value);
+  return found || matches(text) ? '<div class="treeleaf">'+mark(key)+': '+mark(text)+'</div>' : '';
+}
+function renderTree() {
+  const panel = $('tree'), current = snapshot[file];
+  panel.hidden = tab !== 'Memo' || !tree;
+  if (panel.hidden) return;
+  const opened = new Set([...panel.querySelectorAll('details[open]')].map(d => d.dataset.path));
+  panel.innerHTML = current?.status === 'ok' ? jsonTree('$',current.value) || empty('No matching values') :
+    empty(file+' · '+(current?.status || 'unavailable'));
+  for (const detail of panel.querySelectorAll('details')) if (opened.has(detail.dataset.path)) detail.open = true;
+}
+// Root patches contain whole documents. Show only changed paths, keeping null distinct from absence.
+function fields(old, next, path = '$', rows = []) {
+  if (old === next) return rows;
+  if (old && next && typeof old === 'object' && typeof next === 'object' &&
+      Array.isArray(old) === Array.isArray(next)) {
+    for (const k of new Set([...Object.keys(old), ...Object.keys(next)])) {
+      const child = Array.isArray(old) ? path+'['+k+']' : (path==='$' ? k : path+'.'+k);
+      fields(Object.hasOwn(old,k) ? old[k] : undefined, Object.hasOwn(next,k) ? next[k] : undefined, child, rows);
+    }
+  } else rows.push({path, old:JSON.stringify(old), next:JSON.stringify(next)});
+  return rows;
+}
+function stamp(at) {
+  if (!Number.isFinite(at)) return '';
+  const d = new Date(at);
+  return '<span class="stamp" title="'+esc(d.toLocaleString())+'">'+esc(d.toLocaleTimeString('en-GB',{hour12:false}))+'</span>';
+}
+function activity() {
+  const calls = snapshot['state.json']?.value?.calls, events = snapshot['events.json']?.value;
+  const rows = [];
+  if (tab !== 'Pulses' && Array.isArray(calls)) for (const c of calls) {
+    if (!c) continue;
+    rows.push({kind:'Call', at:c.updatedAt ?? c.createdAt, label:[c.call_id ?? c.id,c.worker,c.state].filter(Boolean).join(' · '),
+      text:[c.request,...(Array.isArray(c.progress) ? c.progress : []),c.result].filter(Boolean).join('\n')});
+  }
+  if (tab !== 'Calls' && Array.isArray(events)) for (const e of events) {
+    if (!e) continue;
+    rows.push({kind:'Pulse',at:e.updatedAt ?? e.createdAt,label:[e.id,e.status].filter(Boolean).join(' · '),
+      text:[e.payload?.kind ?? e.kind,e.payload?.text ?? e.text,e.lastError].filter(Boolean).join(' · ') || 'Recorded event'});
+  }
+  return rows.sort((a,b) => (b.at || 0)-(a.at || 0));
+}
+function stream() {
+  const memo = tab === 'Memo';
+  const rows = (memo ? changes.filter(row => row.file === file) : activity())
+    .filter(row => !query || Object.values(row).some(matches));
+  const total = rows.length, pages = Math.ceil(total/10);
+  page = Math.min(page, Math.max(0,pages-1));
+  $('body').innerHTML = rows.slice(page*10,page*10+10).map(row => {
+    const icon = memo ? '' : row.kind === 'Pulse' ? '<span class="pulse">⌁</span>' : '<span class="muted">▷</span>';
+    const title = memo ? row.path : [row.kind,row.label].filter(Boolean).join(' · ');
+    const content = memo ? '<div class="diffbox">'+
+      (row.old !== undefined ? '<div class="minus">− '+mark(row.old)+'</div>' : '')+
+      (row.next !== undefined ? '<div class="plus">+ '+mark(row.next)+'</div>' : '')+'</div>' : mark(row.text);
+    return '<div class="event">'+stamp(row.at)+icon+'<div class="eventbody"><div class="kind">'+
+      mark(title)+'</div>'+content+'</div></div>';
+  }).join('') || empty(query ? 'No matching entries' : memo ? 'No recorded changes for '+file :
+    tab === 'Pulses' ? 'No pulse events recorded. Idle pulses are unavailable.' : 'No recorded activity');
+  $('pagination').hidden = pages <= 1;
+  const start = Math.max(0, Math.min(page-4,pages-9));
+  let dots = '';
+  for (let i=start; i<Math.min(pages,start+9); i++) {
+    dots += '<button data-page="'+i+'" aria-label="Page '+(i+1)+'" title="'+(i*10+1)+'–'+Math.min(total,i*10+10)+'" '+
+      (i===page ? 'aria-current="page"' : '')+'><span class="pdot '+(i===page ? 'on' : '')+'"></span></button>';
+  }
+  $('pagination').innerHTML = '<span>'+(page*10+1)+'–'+Math.min(total,page*10+10)+'</span><div class="pages">'+
+    '<button data-page="'+(page-1)+'" aria-label="Previous page" '+(page===0?'disabled':'')+'>‹</button>'+dots+
+    '<button data-page="'+(page+1)+'" aria-label="Next page" '+(page+1>=pages?'disabled':'')+'>›</button></div><span>of '+total+'</span>';
+}
+function body() {
+  renderTree();
+  if (tab === 'Brain') brain(); else stream();
+}
+function controls() {
+  const isBrain = tab === 'Brain', memo = tab === 'Memo';
+  $('tabs').innerHTML = ['All','Pulses','Calls','Brain','Memo'].map(t =>
+    '<button data-tab="'+t+'" class="'+(t===tab?'active':'')+'" aria-pressed="'+(t===tab)+'">'+t+'</button>').join('');
+  $('input').placeholder = isBrain ? 'Search brain.hs...' : memo ? 'Search memory...' : 'Search activity...';
+  $('input').value = query;
+  $('selectorbar').hidden = !(isBrain || memo);
+  $('comparebar').hidden = !(isBrain && diff);
+  $('inspect').textContent = isBrain ? 'Diff' : 'JSON';
+  $('inspect').classList.toggle('selected',isBrain ? diff : tree);
+  $('inspect').setAttribute('aria-pressed',String(isBrain ? diff : tree));
+  const selected = $('selector').selectedOptions[0]?.textContent.trim();
+  if (isBrain) {
+    $('selector').replaceChildren(...sections.map((s,i) => new Option((i?'　':'')+s.name,i)));
+    $('selector').selectedIndex = Math.max(0,sections.findIndex(s => s.name === selected));
+    $('selector').title = 'Jump to a top-level type signature';
+  } else if (memo) {
+    $('selector').replaceChildren(...files.map(f => new Option(f,f)));
+    $('selector').value = file;
+    $('selector').title = 'Memory file';
+  }
+  body();
+}
 async function get(path) {
-  const response = await fetch(path, {cache: 'no-store', signal: AbortSignal.timeout(20000)});
-  if (!response.ok) throw Error(`${path}: ${response.status} ${await response.text()}`);
+  const response = await fetch(path,{cache:'no-store',signal:AbortSignal.timeout(20000)});
+  if (!response.ok) throw Error(path.split('?')[0]+' · '+response.status+' '+(await response.json()).error);
   return response.json();
 }
-function showStatus() {
-  $('error').textContent = [...errors.values()].join(' · ');
-  $('loaded').textContent = `${paused ? 'Polling paused' : 'Polling every second'} · ${history.length} committed changes loaded${hasMore ? ' · Loading retained history…' : ''}`;
+function status() {
+  $('status').textContent = [paused ? 'Polling paused' : 'Polling every second', more ? 'Loading history…' : '',
+    ...errors.values()].filter(Boolean).join(' · ');
+  const color = paused || errors.size ? '#e6a23c' : '#23a36d';
+  $('dot').style.background = color;
+  $('wave').setAttribute('stroke',color);
 }
-function select(label, values, value, change) {
-  const element = document.createElement('select');
-  element.setAttribute('aria-label', label);
-  for (const [key, title] of values) {
-    const option = document.createElement('option');
-    option.value = key;
-    option.textContent = title;
-    element.append(option);
-  }
-  element.value = value;
-  element.onchange = () => change(element.value);
-  $('controls').append(element);
-}
-function draw() {
-  $('controls').replaceChildren();
-  document.querySelectorAll('[data-tab]').forEach(button => {
-    button.classList.toggle('active', button.dataset.tab === tab);
-    button.setAttribute('aria-pressed', String(button.dataset.tab === tab));
-  });
-  let text = '';
-  if (tab === 'Calls') {
-    const state = snapshot['state.json'];
-    text = JSON.stringify(state?.status === 'ok' ? state.value?.calls ?? [] : state ?? {status: 'unavailable'}, null, 2);
-  }
-  if (tab === 'Memo') {
-    select('Memory file', names.map(name => [name, name]), memo, value => { memo = value; draw(); });
-    text = JSON.stringify(snapshot[memo] ?? {status: 'unavailable'}, null, 2) + '\n\nCommitted history\n' +
-      history.filter(record => record.file === memo).map(record => JSON.stringify(record, null, 2)).join('\n');
-  }
-  if (tab === 'Brain') {
-    const functions = [...source.matchAll(/^([a-z_][\w']*)\s*::/gm)];
-    if (!functions.some(match => match[1] === fn)) fn = '';
-    select('Brain function', [['', 'All source (signature heuristic)'], ...functions.map(match => [match[1], match[1]])], fn,
-      value => { fn = value; draw(); });
-    const selected = functions.find(match => match[1] === fn);
-    text = selected ? source.slice(selected.index) : source || 'Brain source unavailable.';
-  }
-  if (tab === 'Diffs') {
-    const options = [['', 'Choose revision'], ...revisions.map(revision => [revision.id, revision.id.slice(0, 9) + ' ' + revision.subject])];
-    // Keep selected older revisions accessible when newer commits arrive.
-    for (const value of [from, to]) if (value && !options.some(option => option[0] === value)) options.push([value, value.slice(0, 9)]);
-    select('From revision', options, from, value => { from = value; compare(); });
-    select('To revision', options, to, value => { to = value; compare(); });
-    text = gitDiff || (from && to ? 'No differences, or comparison pending.' : 'Select two committed brain.hs revisions.');
-  }
-  // File-derived content is always text, never HTML.
-  $('display').textContent = text;
-  showStatus();
-}
+let comparing = false;
 async function compare() {
-  const version = ++compareVersion;
-  gitDiff = '';
-  errors.delete('compare');
-  draw();
-  if (!from || !to) return;
+  const id = ++version;
+  errors.delete('diff');
+  comparison = '';
+  comparing = revisions.length >= 2 && diff;
+  if (tab === 'Brain') brain();
+  status();
+  if (!comparing) return;
   try {
-    const result = await get('/diff?from=' + encodeURIComponent(from) + '&to=' + encodeURIComponent(to));
-    if (version !== compareVersion) return;
-    gitDiff = result.diff;
+    const data = await get('/diff?from='+encodeURIComponent($('revision').value)+'&to='+encodeURIComponent($('to').value));
+    if (id === version) comparison = data.diff;
   } catch (error) {
-    if (version === compareVersion) errors.set('compare', error.message);
+    if (id === version) errors.set('diff',error.message);
+  } finally {
+    if (id === version) {
+      comparing = false;
+      if (tab === 'Brain') brain();
+      status();
+    }
   }
-  if (version === compareVersion) draw();
+}
+function revisionOptions() {
+  for (const [key,index] of [['revision',1],['to',0]]) {
+    const select = $(key), previous = select.value;
+    select.replaceChildren(...revisions.map(r => new Option(r.id.slice(0,9)+' · '+r.subject,r.id)));
+    if (revisions.some(r => r.id === previous)) select.value = previous;
+    else select.selectedIndex = Math.min(index,revisions.length-1);
+    select.disabled = revisions.length < 2;
+  }
+  if (diff) compare();
 }
 async function refresh() {
   if (paused || busy) return;
   busy = true;
   try {
-    const paths = ['/snapshot', '/brain', '/revisions', '/diffs?after=' + cursor];
+    const paths = ['/snapshot','/brain','/revisions','/diffs?after='+cursor];
     const results = await Promise.allSettled(paths.map(get));
     if (paused) return;
-    results.forEach((result, index) => {
-      const key = ['snapshot', 'brain', 'revisions', 'history'][index];
-      if (result.status === 'rejected') { errors.set(key, result.reason.message); return; }
-      errors.delete(key);
-      const value = result.value;
-      if (index === 0) snapshot = value.files;
-      if (index === 1) source = value.source;
-      if (index === 2) revisions = value.revisions;
-      if (index === 3) {
-        history.push(...value.entries);
-        cursor = value.next;
-        hasMore = value.hasMore;
+    errors.delete('render');
+    let redraw = false, updateControls = false;
+    results.forEach((result,i) => {
+      if (result.status === 'rejected') { errors.set(i,result.reason.message); return; }
+      errors.delete(i);
+      const data = result.value;
+      if (i===0 && JSON.stringify(snapshot)!==JSON.stringify(data.files)) {
+        snapshot = data.files;
+        redraw = tab !== 'Brain';
+      }
+      if (i===1 && source !== data.source) {
+        source = data.source;
+        splitSource();
+        updateControls = tab === 'Brain';
+      }
+      if (i===2 && JSON.stringify(revisions)!==JSON.stringify(data.revisions)) {
+        revisions = data.revisions;
+        revisionOptions();
+      }
+      if (i===3) {
+        const incoming = [];
+        for (const record of data.entries.slice().reverse()) {
+          const patch = record.patch[0];
+          for (const field of fields(record.before.present ? record.before.value : undefined, patch.value)) {
+            incoming.push({...field,file:record.file,at:record.at});
+          }
+        }
+        if (incoming.length) {
+          changes = incoming.concat(changes);
+          if (tab === 'Memo') redraw = true;
+        }
+        cursor = data.next;
+        more = data.hasMore;
       }
     });
-    if (!$('controls').contains(document.activeElement)) draw();
-    else showStatus();
-  } finally { busy = false; }
+    if (updateControls) controls(); else if (redraw) body();
+  } catch (error) { errors.set('render',error.message); }
+  finally { busy = false; status(); }
 }
+$('tabs').onclick = e => {
+  if (!e.target.dataset.tab) return;
+  tab = e.target.dataset.tab;
+  query = ''; page = 0;
+  controls(); $('body').scrollTop = 0;
+};
+$('selector').onchange = e => {
+  if (tab==='Brain') jump();
+  else {
+    file = e.target.value; page = 0;
+    $('tree').replaceChildren(); body(); $('body').scrollTop = 0;
+  }
+};
+$('inspect').onclick = () => {
+  if (tab==='Brain') { diff = !diff; compare(); }
+  else tree = !tree;
+  controls();
+  $('body').scrollTop = 0;
+};
+$('revision').onchange = $('to').onchange = compare;
+$('input').oninput = () => { query = $('input').value; page = 0; body(); $('body').scrollTop = 0; };
+$('submit').textContent = '⌕';
+$('submit').setAttribute('aria-label','Search');
+$('submit').onclick = () => { $('input').focus(); $('input').oninput(); };
+$('input').onkeydown = e => { if (e.key === 'Enter') $('submit').click(); };
+$('pagination').onclick = e => {
+  const button = e.target.closest('[data-page]');
+  if (button && !button.disabled) { page = Number(button.dataset.page); stream(); $('body').scrollTop = 0; }
+};
+const wave = $('wave').getAttribute('d');
+$('dot').title = 'Explorer polling status';
 $('pause').onclick = () => {
   paused = !paused;
-  $('pause').textContent = paused ? 'Resume' : 'Pause';
-  $('pause').setAttribute('aria-pressed', String(paused));
-  showStatus();
+  $('pause').textContent = paused ? '▶' : 'Ⅱ';
+  $('pause').setAttribute('aria-label',paused ? 'Resume' : 'Pause');
+  $('pause').title = paused ? 'Resume polling' : 'Pause polling';
+  $('wave').setAttribute('d',paused ? 'M0 12 H60' : wave);
+  status();
   if (!paused) refresh();
 };
-document.querySelectorAll('[data-tab]').forEach(button => button.onclick = () => { tab = button.dataset.tab; draw(); });
-draw();
-refresh();
-setInterval(refresh, 1000);
-</script>
-</html>
+function slots(open) {
+  $('slots').hidden = !open;
+  $('agencies').setAttribute('aria-expanded',String(open));
+}
+$('agencies').onclick = () => slots($('slots').hidden);
+document.addEventListener('pointerdown',e => {
+  if (!$('slots').contains(e.target) && !$('agencies').contains(e.target)) slots(false);
+});
+document.addEventListener('keydown',e => { if (e.key === 'Escape') slots(false); });
+$('copy').onclick = async () => {
+  try { await navigator.clipboard.writeText(source); $('copy').textContent = 'Copied'; }
+  catch { $('copy').textContent = 'Unavailable'; }
+  setTimeout(() => $('copy').textContent = 'Copy',1000);
+};
+$('copy').title = 'Copy current brain.hs source';
+splitSource(); controls(); refresh(); setInterval(refresh,1000);
+})();
+</script></body></html>
