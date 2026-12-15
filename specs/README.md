@@ -25,7 +25,7 @@ lake env lean --run modules/microservices/localhost/sapi4agent/sapi4agent.test.l
 lake build agent-server-verify
 ```
 
-Once a conforming reader implementation exists, run its black-box fixture suite:
+After building `implementation/agentServer.hs`, run its Lean black-box fixture suite:
 
 ```sh
 lake exe agent-server-verify /absolute/path/to/agentServer modules/microservices/localhost/agentServer/fixtures/agentServer 18763
@@ -46,9 +46,14 @@ were not run because Lean/Lake is unavailable in the editing environment.
 The mutation writer is now implemented inside `implementation/sapi4agent.hs`.
 Its separate deterministic Haskell integration suite is documented in the root
 README and exercises real files, recovery states and concurrent writers without
-an LLM. Reader implementation, full filesystem read-only enforcement, Git
-time/output limits and browser behavior remain unverified. A successful model
-check alone must not be reported as passing those requirements.
+an LLM. The reader is implemented in `implementation/agentServer.hs` with the
+existing explorer UI in `implementation/sapi4-explorer.html`. Its Python 3.11+
+HTTP runner loads these same TOML fixtures without changing their expectations.
+All seven fixture cases plus eight additional cases passed, including real
+producer compatibility and unchanged file contents/mtime around each request.
+Git timeout/output limits and browser navigation, polling, partial errors and
+comparison were also checked. Lean elaboration/execution remains unverified;
+the Python results are not reported as a Lean test run.
 
 ## Existing agent verification
 

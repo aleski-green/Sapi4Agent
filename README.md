@@ -63,3 +63,42 @@ writer tests passed, and the existing `contract` command returned valid JSON.
 The writer tests include thread/process contention, prepared/partial/completed
 journal recovery, corrupt inputs, symlinks and compensation after a blocked
 second-store replacement. No LLM was called. Lean checks remain unrun.
+
+## Local explorer
+
+Run the separate read-only server against an existing agent folder:
+
+```sh
+cabal run implementation/agentServer.hs -- ../my-sapi implementation/sapi4-explorer.html 8171 8388608 100
+```
+
+Open `http://127.0.0.1:8171/`. The arguments are agent folder, explorer HTML,
+port, maximum file/output bytes and response page size. The server exposes
+`/snapshot`, `/diffs?after=N`, `/brain`, `/revisions` and
+`/diff?from=FULL_SHA&to=FULL_SHA`. It reads files and Git history without starting
+the agent, executing the brain, writing logs or repairing journals. A pending
+agent/mutation journal makes snapshot and history requests return HTTP 503 until
+the writer recovers. It binds only `127.0.0.1` and rejects foreign Host/Origin.
+
+The explorer polls once per second. Pause freezes polling; it does not stop the
+agent. Memo shows current JSON and retained per-file changes. Brain navigation
+uses top-level type signatures as a heuristic. Diffs compares committed brain
+revisions. Missing/failed endpoints keep the last good display and report their
+error independently; no activity or execution-slot state is invented.
+
+To build and run the deterministic HTTP tests (Python 3.11+), using the same GHC
+dependencies as above:
+
+```sh
+mkdir -p build/agent-server
+ghc -threaded -O0 -outputdir build/agent-server implementation/agentServer.hs -o build/agentServer
+python3 implementation/tests/agent_server_test.py ./build/agentServer ./build/mutation-log-tests
+```
+
+The optional second test argument checks compatibility with the real mutation
+writer test executable. Validation on macOS/GHC 9.14.1: server compilation and
+15/15 HTTP cases passed, including all seven existing TOML fixtures, Git limits,
+malformed history, symlinks and actual writer output. Every test request checks
+that file contents and modification times remain unchanged. Browser checks
+covered pagination, escaped file text, signature navigation, pause/resume,
+partial endpoint errors and committed Git comparison. No LLM was called.
