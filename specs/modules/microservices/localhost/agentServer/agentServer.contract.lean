@@ -77,4 +77,9 @@ def Startup (config : Config) : Prop :=
 
 /- IO -/
 
+/- GET /pulse returns the latest completed observation or JSON null before the
+first tick. Reject links (403) and invalid observations (503). -/
+def PulseRoute (request : Request) (query : Query) : Prop :=
+  request.method = "GET" ∧ request.path = "/pulse" → query = .pulse
+
 end agentServer

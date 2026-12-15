@@ -551,4 +551,10 @@ recovery is covered; power-loss durability and external writers are not.-/
 
 end MutationLog
 
+/- After a successful scheduler scan, atomically replace private .pulse.json
+with run id, per-run sequence, completion time in ms and eligible event count.
+Idle ticks do not append to diffs.jsonl. -/
+def CompletedPulse (run : String) (previous seq at : Nat) : Prop :=
+  run ≠ "" ∧ seq = previous + 1 ∧ at > 0
+
 end sapi4agent

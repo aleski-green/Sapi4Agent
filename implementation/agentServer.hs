@@ -43,7 +43,7 @@ newtype PageSize = PageSize Int
 newtype Port = Port Int
 data Config = Config { root :: FilePath, html :: FilePath, port :: Port, maxBytes :: ByteLimit, pageSize :: PageSize }
 data ReadError = BadRequest | Forbidden | NotFound | MethodNotAllowed | CursorAhead | CorruptLog | TooLarge | Recovering | Unavailable | Internal deriving (Eq, Show)
-data Query = Html | Snapshot | Brain | Revisions | Diffs Cursor | Diff Revision Revision
+data Query = Html | Snapshot | Pulse | Brain | Revisions | Diffs Cursor | Diff Revision Revision
 type ResponseBody = Value
 data Reply = HtmlReply Text | JsonReply ResponseBody
 data Constants = Constants { trackedFiles :: [FilePath], gitTimeoutMicros :: Int }
@@ -60,6 +60,7 @@ parseQuery path params
   | otherwise = case path of
     "/" -> Right Html
     "/snapshot" -> Right Snapshot
+    "/pulse" -> Right Pulse
     "/brain" -> Right Brain
     "/revisions" -> Right Revisions
     "/diffs" -> case lookup "after" params of
@@ -168,6 +169,21 @@ stable c action = do
 query :: Config -> Query -> IO Reply
 query c Html = HtmlReply <$> (readBound (html c) (size c) >>= textBytes)
 query c Brain = JsonReply . object . (:[]) . ("source" .=) <$> (readBound (root c </> "brain.hs") (size c) >>= textBytes)
+query c Pulse = do
+  let path = root c </> ".pulse.json"
+  safe path
+  exists <- doesFileExist path
+  if not exists then pure (JsonReply Null) else do
+    bytes <- readBound path (min 4096 (size c))
+    let parse = withObject "pulse" $ \o -> do
+          run <- o .: "run"
+          n <- o .: "seq"
+          at <- o .: "at"
+          eligible <- o .: "eligible"
+          unless (not (T.null run) && (n::Integer)>0 && (at::Integer)>0 && (eligible::Integer)>=0)
+            (fail "invalid pulse")
+          pure (object ["run" .= run,"seq" .= n,"at" .= at,"eligible" .= eligible])
+    either (const (throwIO Unavailable)) (pure . JsonReply) (eitherDecodeStrict bytes >>= parseEither parse)
 query c Snapshot = stable c $ do
   pairs <- forM (trackedFiles constants) $ \n -> do
     v <- (do b <- readBound (root c </> n) (size c)

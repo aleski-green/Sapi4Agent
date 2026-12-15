@@ -49,7 +49,7 @@ README and exercises real files, recovery states and concurrent writers without
 an LLM. The reader is implemented in `implementation/agentServer.hs` with the
 existing explorer UI in `implementation/sapi4-explorer.html`. Its Python 3.11+
 HTTP runner loads these same TOML fixtures without changing their expectations.
-All seven fixture cases plus eight additional cases passed, including real
+All seven fixture cases plus nine additional cases passed, including real
 producer compatibility and unchanged file contents/mtime around each request.
 Git timeout/output limits and browser navigation, polling, partial errors and
 comparison were also checked. Lean elaboration/execution remains unverified;

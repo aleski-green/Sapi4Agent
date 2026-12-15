@@ -228,6 +228,21 @@ def git_limits():
                 assert time.monotonic() - start < 8
 
 
+def pulse_observation():
+    with running() as server:
+        path = server.root / ".pulse.json"
+        assert server.request("/pulse") is None
+        for n in [1, 2]:
+            tick = {"run": "fixture", "seq": n, "at": 1000*n, "eligible": n-1}
+            path.write_text(json.dumps({**tick, "extra": "private"}))
+            assert server.request("/pulse") == tick
+        path.write_text("{}")
+        server.request("/pulse", status=503)
+        path.unlink()
+        path.symlink_to(server.root.parent / "explorer.html")
+        server.request("/pulse", status=403)
+
+
 def invalid_startup():
     for args in [[], ["/nonexistent", "index.html", "0", "1024", "2"], [".", "index.html", "8171", "0", "2"], [".", "index.html", "8171", "1024", "0"]]:
         result = subprocess.run([str(SERVER), *args], capture_output=True, timeout=3)
@@ -249,7 +264,7 @@ def main():
     for file in ["user.toml", "falls.toml", "edge.toml"]:
         for name, case in tomllib.loads((FIXTURES / file).read_text())["cases"].items():
             cases.append(("fixture: " + name, lambda case=case: fixture(case)))
-    cases += [(function.__name__, function) for function in [requests_and_headers, invalid_records, chunking_and_partial_tail, empty_and_broken_git, symlinks_and_indirection, git_limits, invalid_startup]]
+    cases += [(function.__name__, function) for function in [requests_and_headers, invalid_records, chunking_and_partial_tail, empty_and_broken_git, symlinks_and_indirection, git_limits, invalid_startup, pulse_observation]]
     if PRODUCER:
         cases.append(("actual_producer_compatibility", actual_producer_compatibility))
     failed = 0

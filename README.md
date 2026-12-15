@@ -80,11 +80,16 @@ the agent, executing the brain, writing logs or repairing journals. A pending
 agent/mutation journal makes snapshot and history requests return HTTP 503 until
 the writer recovers. It binds only `127.0.0.1` and rejects foreign Host/Origin.
 
-The explorer polls once per second. Pause freezes polling; it does not stop the
+The explorer polls agent data once per second and checks `/pulse` twice per
+second. After each successful scheduler scan, the agent atomically replaces
+private `.pulse.json` with a run ID, sequence, completion time and eligible event
+count. Only the latest tick is retained. After 3.5 seconds without a fresh tick,
+the indicator shows the last completion time. An idle scan adds no history row
+to `diffs.jsonl`. Pause freezes polling; it does not stop the
 agent. Memo shows current JSON and retained per-file changes. Brain navigation
 uses top-level type signatures as a heuristic. Diffs compares committed brain
 revisions. Missing/failed endpoints keep the last good display and report their
-error independently; no activity or execution-slot state is invented.
+error independently; the slots panel shows unavailable when occupancy is unknown.
 
 To build and run the deterministic HTTP tests (Python 3.11+), using the same GHC
 dependencies as above:
@@ -97,7 +102,7 @@ python3 implementation/tests/agent_server_test.py ./build/agentServer ./build/mu
 
 The optional second test argument checks compatibility with the real mutation
 writer test executable. Validation on macOS/GHC 9.14.1: server compilation and
-15/15 HTTP cases passed, including all seven existing TOML fixtures, Git limits,
+16/16 HTTP cases passed, including all seven existing TOML fixtures, Git limits,
 malformed history, symlinks and actual writer output. Every test request checks
 that file contents and modification times remain unchanged. Browser checks
 covered pagination, escaped file text, signature navigation, pause/resume,

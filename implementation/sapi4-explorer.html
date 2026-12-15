@@ -5,7 +5,7 @@
 :root{color-scheme:light dark;font:13px -apple-system,BlinkMacSystemFont,"Segoe UI",sans-serif;color:light-dark(#262626,#e6e6e6);background:light-dark(#f6f6f6,#161616);--line:light-dark(#e6e6e6,#363636);--surface:light-dark(#f5f5f5,#222);--muted:light-dark(#777,#999);--green:light-dark(#16845b,#61c69a)}*{box-sizing:border-box}body{margin:0;padding:18px 12px}#s4{max-width:850px;margin:auto;background:light-dark(#fff,#1b1b1b);border:1px solid light-dark(#ddd,#414141);border-radius:13px;position:relative;padding:8px}button,input,select{font:inherit;color:inherit}button{cursor:pointer;background:none;border:0;padding:4px 7px;border-radius:6px}button:hover{background:var(--surface)}button:disabled{opacity:.35;cursor:default}button:focus-visible,select:focus-visible,input:focus-visible{outline:2px solid #23a36d;outline-offset:2px}.header{height:27px;display:flex;align-items:center;gap:7px}.spacer{flex:1}.dot{width:6px;height:6px;border-radius:50%;background:#23a36d}.header button{height:27px;min-width:30px}.tabs{display:flex;justify-content:space-between;gap:3px;margin:5px 0}.tabs button{flex:1;padding:6px 4px;font-size:12px}.tabs .active,button.selected{background:light-dark(#292929,#ddd);color:light-dark(#fff,#222)}.bar{display:flex;align-items:center;gap:5px;margin:5px 0}input,select{min-width:0;flex:1;border:1px solid var(--line);background:transparent;border-radius:7px;padding:7px 9px;outline:none}input:focus{border-color:#23a36d}select{font-size:11px;padding:5px 8px}.smallbtn{border:1px solid var(--line);font-size:11px;padding:6px 9px;white-space:nowrap}.body{border-top:1px solid var(--line);min-height:220px;max-height:calc(100dvh - 190px);overflow:auto;margin-top:7px;padding:5px 0;scrollbar-width:thin}.event{display:flex;align-items:flex-start;gap:8px;padding:7px 1px}.stamp{font:10px/1.5 ui-monospace,monospace;color:var(--muted);padding-top:1px}.eventbody{flex:1;min-width:0}.muted{color:var(--muted);font-size:11px}.kind{color:var(--muted);font-size:10px;margin-bottom:2px}.pulse{color:var(--green)}.counter{background:var(--surface);border:1px solid var(--line);padding:3px 6px;font-size:11px;white-space:nowrap}.code{font:11.5px/1.65 ui-monospace,SFMono-Regular,Consolas,monospace;background:var(--surface);border-radius:6px;padding:11px 9px;overflow-x:auto;tab-size:2}.codeblock{margin:0 0 18px;white-space:pre;width:max-content;min-width:100%;scroll-margin:8px}.codeblock:last-child{margin-bottom:0}.type{color:light-dark(#096e6b,#7dd4c6)}.fn{color:light-dark(#6941b0,#c5a4ff)}.kw{color:light-dark(#ba3588,#ef97cc)}.op{color:light-dark(#4c608a,#98afdc)}mark{background:light-dark(#f8e1a0,#735b20);color:inherit}.plus{color:light-dark(#0b783e,#83d7a5);background:light-dark(#e1f5e9,#1e3829)}.minus{color:light-dark(#b52a2a,#ef9292);background:light-dark(#fbe4e4,#402629)}.diffline{display:block;min-width:100%;padding:0 3px}.marker{display:inline-block;width:14px;color:var(--muted)}.diffbox{background:var(--surface);font:11px/1.6 ui-monospace,monospace;white-space:pre-wrap;border-radius:5px;padding:6px;margin-top:3px;overflow-wrap:anywhere}.pagination{height:23px;border-top:1px solid var(--line);display:flex;align-items:center;justify-content:space-between;margin-top:4px;font-size:11px;color:var(--muted)}.pages{display:flex;align-items:center;gap:1px}.pages button{width:23px;height:22px;display:grid;place-items:center;padding:0}.pdot{width:8px;height:8px;border:1px solid #999;border-radius:50%}.pdot.on{background:#16a34a;border-color:#16a34a}.slots{position:absolute;right:9px;top:39px;width:260px;z-index:5;background:light-dark(#fff,#242424);border:1px solid var(--line);border-radius:9px;box-shadow:0 8px 30px #0002;padding:12px}.slot{display:flex;align-items:flex-start;gap:8px;padding:9px 0;border-top:1px solid var(--line)}.slothead{display:flex;justify-content:space-between;margin-bottom:10px}.slotmeter{display:flex;gap:5px;margin-bottom:8px}.slotmeter span{height:4px;flex:1;border-radius:3px;background:var(--line)}.slotmeter .busy{background:#23a36d}.tree{font:11px/1.8 ui-monospace,monospace;background:var(--surface);padding:8px;border-radius:5px;max-height:175px;overflow:auto;margin:5px 0}.tree details{margin-left:12px}.tree summary{cursor:pointer}.treeleaf{margin-left:15px;color:light-dark(#207b63,#8dcdb9);overflow-wrap:anywhere}[hidden]{display:none!important}.demo{max-width:850px;margin:7px auto 0;text-align:center;font-size:10px;color:var(--muted)}@media(max-width:480px){body{padding:6px}.body{max-height:calc(100dvh - 180px)}.code{font-size:11px}.slots{max-width:calc(100% - 18px)}}
 .eventbody{overflow-wrap:anywhere;white-space:pre-wrap}.pages{max-width:68%;overflow:auto}.empty{padding:14px 5px}.codeblock{line-height:1.65}.demo{overflow-wrap:anywhere}#dot{background:var(--muted)}
 </style></head><body><main id="s4">
-<div class="header"><button id="pause" title="Pause polling" aria-label="Pause">Ⅱ</button><span class="dot" id="dot"></span><svg width="36" height="15" viewBox="0 0 60 24" aria-hidden="true"><path id="wave" d="M0 12 H12 L18 2 L24 22 L30 12 H42 L48 2 L54 22 L60 12" fill="none" stroke="#23a36d" stroke-width="1.8"/></svg><div class="spacer"></div><button id="agencies" aria-label="Agency slots" aria-expanded="false"><svg width="23" height="22" viewBox="0 0 24 24" fill="currentColor"><circle cx="8" cy="8" r="2.2"/><circle cx="16" cy="8" r="2.2"/><circle cx="8" cy="16" r="2.2"/><circle cx="16" cy="16" r="2.2"/></svg></button></div>
+<div class="header"><button id="pause" title="Pause polling" aria-label="Pause">Ⅱ</button><span class="dot" id="dot"></span><svg width="36" height="15" viewBox="0 0 60 24" aria-hidden="true"><path id="wave" d="M0 12 H12 L18 2 L24 22 L30 12 H42 L48 2 L54 22 L60 12" fill="none" stroke="#23a36d" stroke-width="1.8"/></svg><span class="muted" id="beat">Waiting for pulse</span><div class="spacer"></div><button id="agencies" aria-label="Agency slots" aria-expanded="false"><svg width="23" height="22" viewBox="0 0 24 24" fill="currentColor"><circle cx="8" cy="8" r="2.2"/><circle cx="16" cy="8" r="2.2"/><circle cx="8" cy="16" r="2.2"/><circle cx="16" cy="16" r="2.2"/></svg></button></div>
 <div id="slots" class="slots" hidden><div class="slothead"><strong>Agency slots</strong><span class="muted">Unavailable</span></div><div class="muted">Execution slots are not recorded in the agent files.</div></div>
 <nav class="tabs" id="tabs" aria-label="Explorer tabs"></nav><div class="bar"><input id="input" autocomplete="off" aria-label="Search"><button class="smallbtn" id="submit"></button></div><div class="bar" id="selectorbar"><select id="selector" aria-label="File or function"></select><button id="inspect" class="smallbtn"></button></div><div class="bar" id="comparebar" hidden><select id="revision" aria-label="Compare previous revision"></select><select id="to" aria-label="Compare to revision"></select><button class="smallbtn" id="copy">Copy</button></div><div class="tree" id="tree" hidden></div><div class="body" id="body"></div><div class="pagination" id="pagination" hidden></div>
 </main><div class="demo">Read only · <span id="status" role="status">Loading…</span></div>
@@ -132,6 +132,10 @@ function stamp(at) {
 function activity() {
   const calls = snapshot['state.json']?.value?.calls, events = snapshot['events.json']?.value;
   const rows = [];
+  if (tab !== 'Calls' && pulse) rows.push({
+    kind:'Pulse', at:pulse.at, label:'Tick #'+pulse.seq,
+    text:pulse.eligible ? pulse.eligible+' eligible event(s)' : 'No action needed'
+  });
   if (tab !== 'Pulses' && Array.isArray(calls)) for (const c of calls) {
     if (!c) continue;
     rows.push({kind:'Call', at:c.updatedAt ?? c.createdAt, label:[c.call_id ?? c.id,c.worker,c.state].filter(Boolean).join(' · '),
@@ -139,7 +143,7 @@ function activity() {
   }
   if (tab !== 'Calls' && Array.isArray(events)) for (const e of events) {
     if (!e) continue;
-    rows.push({kind:'Pulse',at:e.updatedAt ?? e.createdAt,label:[e.id,e.status].filter(Boolean).join(' · '),
+    rows.push({kind:'Event',at:e.updatedAt ?? e.createdAt,label:[e.id,e.status].filter(Boolean).join(' · '),
       text:[e.payload?.kind ?? e.kind,e.payload?.text ?? e.text,e.lastError].filter(Boolean).join(' · ') || 'Recorded event'});
   }
   return rows.sort((a,b) => (b.at || 0)-(a.at || 0));
@@ -159,7 +163,7 @@ function stream() {
     return '<div class="event">'+stamp(row.at)+icon+'<div class="eventbody"><div class="kind">'+
       mark(title)+'</div>'+content+'</div></div>';
   }).join('') || empty(query ? 'No matching entries' : memo ? 'No recorded changes for '+file :
-    tab === 'Pulses' ? 'No pulse events recorded. Idle pulses are unavailable.' : 'No recorded activity');
+    tab === 'Pulses' ? 'Waiting for a completed agent pulse.' : 'No recorded activity');
   $('pagination').hidden = pages <= 1;
   const start = Math.max(0, Math.min(page-4,pages-9));
   let dots = '';
@@ -206,9 +210,39 @@ async function get(path) {
 function status() {
   $('status').textContent = [paused ? 'Polling paused' : 'Polling every second', more ? 'Loading history…' : '',
     ...errors.values()].filter(Boolean).join(' · ');
-  const color = paused || errors.size ? '#e6a23c' : '#23a36d';
+  paintPulse();
+}
+let pulse = null, readingPulse = false, epoch = 0;
+function paintPulse() {
+  const age = pulse ? Date.now() - pulse.at : Infinity;
+  const recent = age >= -1000 && age < 3500;
+  const color = paused ? '#e6a23c' : recent ? 'var(--green)' : '#999';
   $('dot').style.background = color;
   $('wave').setAttribute('stroke',color);
+  $('wave').setAttribute('d',!paused && recent ? wave : 'M0 12 H60');
+  $('beat').textContent = paused ? 'Paused' : !pulse ? 'Waiting for pulse' :
+    recent ? 'Pulse #'+pulse.seq : 'Last pulse '+new Date(pulse.at).toLocaleTimeString();
+  $('dot').title = pulse ? 'Last completed pulse · '+new Date(pulse.at).toLocaleString() : 'No pulse recorded';
+}
+async function readPulse() {
+  if (paused || readingPulse) return;
+  readingPulse = true;
+  const generation = epoch;
+  try {
+    const next = await get('/pulse');
+    if (paused || generation !== epoch) return;
+    errors.delete('pulse');
+    if (next?.run !== pulse?.run || next?.seq !== pulse?.seq) {
+      pulse = next;
+      if (pulse && Date.now()-pulse.at < 3500 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+        $('wave').animate([{strokeDasharray:'90 90',strokeDashoffset:90},{strokeDashoffset:0}],{duration:600});
+        $('dot').animate([{transform:'scale(1)'},{transform:'scale(1.9)'},{transform:'scale(1)'}],400);
+      }
+      if (tab === 'All' || tab === 'Pulses') stream();
+    }
+  } catch (error) {
+    if (!paused && generation === epoch) errors.set('pulse',error.message);
+  } finally { readingPulse = false; status(); }
 }
 let comparing = false;
 async function compare() {
@@ -321,12 +355,13 @@ const wave = $('wave').getAttribute('d');
 $('dot').title = 'Explorer polling status';
 $('pause').onclick = () => {
   paused = !paused;
+  epoch++;
   $('pause').textContent = paused ? '▶' : 'Ⅱ';
   $('pause').setAttribute('aria-label',paused ? 'Resume' : 'Pause');
   $('pause').title = paused ? 'Resume polling' : 'Pause polling';
   $('wave').setAttribute('d',paused ? 'M0 12 H60' : wave);
   status();
-  if (!paused) refresh();
+  if (!paused) { refresh(); readPulse(); }
 };
 function slots(open) {
   $('slots').hidden = !open;
@@ -343,6 +378,8 @@ $('copy').onclick = async () => {
   setTimeout(() => $('copy').textContent = 'Copy',1000);
 };
 $('copy').title = 'Copy current brain.hs source';
-splitSource(); controls(); refresh(); setInterval(refresh,1000);
+splitSource(); controls(); paintPulse(); refresh(); readPulse();
+setInterval(refresh,1000);
+setInterval(() => { if (!paused) { paintPulse(); readPulse(); } },500);
 })();
 </script></body></html>

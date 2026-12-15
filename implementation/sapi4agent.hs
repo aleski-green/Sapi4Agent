@@ -1028,7 +1028,7 @@ serve dir requestedPort = withScratch $ \tmp -> do
           present <- doesFileExist path
           unless present ((if name `elem` mutationTrackedFiles mutationConstants then writeMutable else atomic) path (L.fromStrict (TE.encodeUtf8 body)))
     installPrompts root
-    let privateFiles=T.lines "diffs.jsonl\n.diffs.pending.json\n.diffs.lock\nstate.json\nontology.json\nanticipatory.json\nepisodic.jsonl\n.pending.json\n.lock\nbrain_stat.jsonl\n.brain-stat.pending.json\nreview.json\nevents.json\nexecutions/\n.brain-initialized"
+    let privateFiles=T.lines ".pulse.json\ndiffs.jsonl\n.diffs.pending.json\n.diffs.lock\nstate.json\nontology.json\nanticipatory.json\nepisodic.jsonl\n.pending.json\n.lock\nbrain_stat.jsonl\n.brain-stat.pending.json\nreview.json\nevents.json\nexecutions/\n.brain-initialized"
         ignore=root </> ".gitignore"
     exists <- doesFileExist ignore
     ignores <- if exists then TE.decodeUtf8 <$> B.readFile ignore else pure ""
@@ -1038,9 +1038,21 @@ serve dir requestedPort = withScratch $ \tmp -> do
     initFile "anticipatory.json" "[]"
     initFile "episodic.jsonl" ""
     initFile "manifest.toml" "[roles]\n"
-    let pulse = forever $ do
+    -- A single replaceable observation, separate from mutable store history.
+    runId <- fresh
+    let pulseLoop count = do
           threadDelay 1000000
-          E.catch (pulseOnce rt) (\(e::E.IOException)->hPrint stderr e)
+          completed <- E.try (pulseOnce rt)
+          case completed of
+            Left (err::E.IOException) -> hPrint stderr err >> pulseLoop count
+            Right eligible -> do
+              at <- millis
+              let next = count + 1
+                  observation = obj ["run" .= runId,"seq" .= next,"at" .= at,"eligible" .= eligible]
+              E.catch (atomic (root </> ".pulse.json") (encode observation))
+                (\(err::E.IOException) -> hPrint stderr err)
+              pulseLoop next
+        pulse = pulseLoop (0::Integer)
         periodic = forever $ do
           threadDelay 1000000
           E.catch (millis >>= queuePeriodicJudge rt) (\(e::E.IOException)->hPrint stderr e)
@@ -1630,7 +1642,7 @@ processEvent rt event = E.catch (do
       _ -> pure ()
     clock <- millis
     void (finishEvent rt clock (str (field event "id")) (str (field event "attemptId")) reaction)
-pulseOnce :: Runtime -> IO ()
+pulseOnce :: Runtime -> IO Int
 pulseOnce rt = do
   clock <- millis
   recoverExpiredEvents rt clock
@@ -1638,6 +1650,8 @@ pulseOnce rt = do
   forM_ pendingEvents $ \event -> do
     claimed <- claimEvent rt clock (str (field event "id"))
     forM_ claimed (\owned->void (forkIO (processEvent rt owned)))
+
+  pure (length pendingEvents)
 
 -- Domain guards are shared by persistence and scheduling, not judge policy.
 data BrainReviewAction = Revise | Accept | Stop deriving (Eq,Show)

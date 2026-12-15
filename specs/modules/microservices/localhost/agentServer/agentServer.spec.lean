@@ -53,7 +53,7 @@ inductive ReadError where
   deriving BEq, DecidableEq
 
 inductive Query where
-  | html | snapshot | brain | revisions
+  | html | snapshot | pulse | brain | revisions
   | diffs (after : Cursor)
   | diff (fromRevision toRevision : Revision)
 

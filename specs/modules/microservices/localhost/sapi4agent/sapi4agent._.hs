@@ -264,7 +264,7 @@ recoverExpiredEvents :: Runtime -> TimestampMs -> IO ()
 collectPulseEvents :: Runtime -> TimestampMs -> IO [TriggerEvent]
 classifyEvent :: Runtime -> TriggerEvent -> Store -> IO Reaction
 processEvent :: Runtime -> TriggerEvent -> IO ()
-pulseOnce :: Runtime -> IO ()
+pulseOnce :: Runtime -> IO Int
 recordPeriodicReview :: Runtime -> PeriodicAssessment -> IO ()
 recoverStats :: FilePath -> IO ()
 
