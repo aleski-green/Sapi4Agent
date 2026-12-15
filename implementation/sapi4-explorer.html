@@ -6,9 +6,9 @@
 .eventbody{overflow-wrap:anywhere;white-space:pre-wrap}.pages{max-width:68%;overflow:auto}.empty{padding:14px 5px}.codeblock{line-height:1.65}.demo{overflow-wrap:anywhere}#dot{background:var(--muted)}
 </style></head><body><main id="s4">
 <div class="header"><button id="pause" title="Pause polling" aria-label="Pause">Ⅱ</button><span class="dot" id="dot"></span><svg width="36" height="15" viewBox="0 0 60 24" aria-hidden="true"><path id="wave" d="M0 12 H12 L18 2 L24 22 L30 12 H42 L48 2 L54 22 L60 12" fill="none" stroke="#23a36d" stroke-width="1.8"/></svg><span class="muted" id="beat">Waiting for pulse</span><div class="spacer"></div><button id="agencies" aria-label="Agency slots" aria-expanded="false"><svg width="23" height="22" viewBox="0 0 24 24" fill="currentColor"><circle cx="8" cy="8" r="2.2"/><circle cx="16" cy="8" r="2.2"/><circle cx="8" cy="16" r="2.2"/><circle cx="16" cy="16" r="2.2"/></svg></button></div>
-<div id="slots" class="slots" hidden><div class="slothead"><strong>Agency slots</strong><span class="muted">Unavailable</span></div><div class="muted">Execution slots are not recorded in the agent files.</div></div>
-<nav class="tabs" id="tabs" aria-label="Explorer tabs"></nav><div class="bar"><input id="input" autocomplete="off" aria-label="Search"><button class="smallbtn" id="submit"></button></div><div class="bar" id="selectorbar"><select id="selector" aria-label="File or function"></select><button id="inspect" class="smallbtn"></button></div><div class="bar" id="comparebar" hidden><select id="revision" aria-label="Compare previous revision"></select><select id="to" aria-label="Compare to revision"></select><button class="smallbtn" id="copy">Copy</button></div><div class="tree" id="tree" hidden></div><div class="body" id="body"></div><div class="pagination" id="pagination" hidden></div>
-</main><div class="demo">Read only · <span id="status" role="status">Loading…</span></div>
+<div id="slots" class="slots" hidden><div class="slothead"><strong>Agency slots</strong><span class="muted" id="slotcount">Loading…</span></div><div class="slotmeter" id="slotmeter"></div><div id="slotlist"></div></div>
+<nav class="tabs" id="tabs" aria-label="Explorer tabs"></nav><div class="bar"><input id="input" autocomplete="off" aria-label="Search"><button class="smallbtn" id="submit"></button><button id="searchmode" title="Search activity" aria-label="Toggle search">⌕</button></div><div class="bar" id="selectorbar"><select id="selector" aria-label="File or function"></select><button id="inspect" class="smallbtn"></button></div><div class="bar" id="comparebar" hidden><select id="revision" aria-label="Compare previous revision"></select><select id="to" aria-label="Compare to revision"></select><button class="smallbtn" id="copy">Copy</button></div><div class="tree" id="tree" hidden></div><div class="body" id="body"></div><div class="pagination" id="pagination" hidden></div>
+</main><div class="demo"><span id="status" role="status">Loading…</span></div>
 <script>
 (() => {
 'use strict';
@@ -16,7 +16,9 @@ const $ = id => document.getElementById(id);
 const files = ['ontology.json','anticipatory.json','state.json','events.json','review.json'];
 let changes = [];
 const errors = new Map();
-let tab = 'Brain', file = files[0], query = '', page = 0, tree = false, diff = false;
+let search = false, draft = '', sending = false, sendKey = '', notice = '';
+const searching = () => search || tab === 'Brain' || tab === 'Memo';
+let tab = 'All', file = files[0], query = '', page = 0, tree = false, diff = false;
 let source = '', sections = [], names = new Set(), snapshot = {}, revisions = [];
 let comparison = '', version = 0, paused = false, busy = false, cursor = 0, more = false;
 const esc = value => String(value).replace(/[&<>"']/g, c =>
@@ -136,7 +138,7 @@ function activity() {
     kind:'Pulse', at:pulse.at, label:'Tick #'+pulse.seq,
     text:pulse.eligible ? pulse.eligible+' eligible event(s)' : 'No action needed'
   });
-  if (tab !== 'Pulses' && Array.isArray(calls)) for (const c of calls) {
+  if (tab !== 'Pulses' && Array.isArray(calls)) for (const c of calls.slice().reverse()) {
     if (!c) continue;
     rows.push({kind:'Call', at:c.updatedAt ?? c.createdAt, label:[c.call_id ?? c.id,c.worker,c.state].filter(Boolean).join(' · '),
       text:[c.request,...(Array.isArray(c.progress) ? c.progress : []),c.result].filter(Boolean).join('\n')});
@@ -183,8 +185,18 @@ function controls() {
   const isBrain = tab === 'Brain', memo = tab === 'Memo';
   $('tabs').innerHTML = ['All','Pulses','Calls','Brain','Memo'].map(t =>
     '<button data-tab="'+t+'" class="'+(t===tab?'active':'')+'" aria-pressed="'+(t===tab)+'">'+t+'</button>').join('');
-  $('input').placeholder = isBrain ? 'Search brain.hs...' : memo ? 'Search memory...' : 'Search activity...';
-  $('input').value = query;
+  const mode = searching();
+  const hint = isBrain ? 'Search brain.hs...' : memo ? 'Search memory...' : search ? 'Search activity...' : 'Message agent…';
+  $('input').placeholder = hint;
+  $('input').setAttribute('aria-label',mode ? 'Search' : 'Message agent');
+  $('input').value = mode ? query : draft;
+  $('submit').textContent = mode ? '⌕' : '↑';
+  $('submit').setAttribute('aria-label',mode ? 'Search' : 'Send impulse');
+  $('searchmode').hidden = memo || isBrain;
+  $('searchmode').textContent = search ? '↩' : '⌕';
+  $('searchmode').title = search ? 'Message agent' : 'Search activity';
+  $('searchmode').setAttribute('aria-pressed',String(search));
+  updateSend();
   $('selectorbar').hidden = !(isBrain || memo);
   $('comparebar').hidden = !(isBrain && diff);
   $('inspect').textContent = isBrain ? 'Diff' : 'JSON';
@@ -209,13 +221,16 @@ async function get(path) {
 }
 function status() {
   $('status').textContent = [paused ? 'Polling paused' : 'Polling every second', more ? 'Loading history…' : '',
-    ...errors.values()].filter(Boolean).join(' · ');
+    sending ? 'Sending…' : notice, ...errors.values()].filter(Boolean).join(' · ');
   paintPulse();
 }
 let pulse = null, readingPulse = false, epoch = 0;
+function freshPulse(tick) {
+  const age = tick ? Date.now() - tick.at : Infinity;
+  return age >= -1000 && age < 3500;
+}
 function paintPulse() {
-  const age = pulse ? Date.now() - pulse.at : Infinity;
-  const recent = age >= -1000 && age < 3500;
+  const recent = freshPulse(pulse);
   const color = paused ? '#e6a23c' : recent ? 'var(--green)' : '#999';
   $('dot').style.background = color;
   $('wave').setAttribute('stroke',color);
@@ -234,7 +249,7 @@ async function readPulse() {
     errors.delete('pulse');
     if (next?.run !== pulse?.run || next?.seq !== pulse?.seq) {
       pulse = next;
-      if (pulse && Date.now()-pulse.at < 3500 && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
+      if (freshPulse(pulse) && !matchMedia('(prefers-reduced-motion: reduce)').matches) {
         $('wave').animate([{strokeDasharray:'90 90',strokeDashoffset:90},{strokeDashoffset:0}],{duration:600});
         $('dot').animate([{transform:'scale(1)'},{transform:'scale(1.9)'},{transform:'scale(1)'}],400);
       }
@@ -324,7 +339,7 @@ async function refresh() {
 }
 $('tabs').onclick = e => {
   if (!e.target.dataset.tab) return;
-  tab = e.target.dataset.tab;
+  tab = e.target.dataset.tab; search = false;
   query = ''; page = 0;
   controls(); $('body').scrollTop = 0;
 };
@@ -342,11 +357,40 @@ $('inspect').onclick = () => {
   $('body').scrollTop = 0;
 };
 $('revision').onchange = $('to').onchange = compare;
-$('input').oninput = () => { query = $('input').value; page = 0; body(); $('body').scrollTop = 0; };
-$('submit').textContent = '⌕';
-$('submit').setAttribute('aria-label','Search');
-$('submit').onclick = () => { $('input').focus(); $('input').oninput(); };
-$('input').onkeydown = e => { if (e.key === 'Enter') $('submit').click(); };
+function updateSend() {
+  $('submit').disabled = !searching() && (paused || sending || !draft.trim());
+  $('input').readOnly = !searching() && sending;
+}
+$('input').oninput = () => {
+  if (!searching()) {
+    draft = $('input').value; sendKey = ''; notice = ''; updateSend(); status(); return;
+  }
+  query = $('input').value; page = 0; body(); $('body').scrollTop = 0;
+};
+$('searchmode').onclick = () => {
+  search = !search; query = ''; page = 0; controls(); $('input').focus();
+};
+$('submit').onclick = async () => {
+  if (searching()) { $('input').focus(); $('input').oninput(); return; }
+  if (paused || sending || !draft.trim()) return;
+  sending = true; notice = ''; updateSend(); status();
+  try {
+    sendKey ||= crypto.randomUUID();
+    const response = await fetch('/v1/calls', {
+      method:'POST', headers:{'Content-Type':'application/json','Idempotency-Key':sendKey},
+      body:JSON.stringify({text:draft}), signal:AbortSignal.timeout(15000)
+    });
+    if (!response.ok) throw Error(response.status === 503 ? 'Agent unavailable' :
+      response.status === 413 ? 'Message too long' : 'Send failed ('+response.status+')');
+    draft = ''; sendKey = '';
+    notice = response.status === 204 ? 'Agent ignored this message' : 'Message accepted';
+    if (!searching()) { tab = 'All'; page = 0; controls(); $('body').scrollTop = 0; }
+    refresh(); readSlots();
+  } catch (error) {
+    notice = error.message+' · Draft kept';
+  } finally { sending = false; updateSend(); status(); }
+};
+$('input').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) $('submit').click(); };
 $('pagination').onclick = e => {
   const button = e.target.closest('[data-page]');
   if (button && !button.disabled) { page = Number(button.dataset.page); stream(); $('body').scrollTop = 0; }
@@ -361,10 +405,39 @@ $('pause').onclick = () => {
   $('pause').title = paused ? 'Resume polling' : 'Pause polling';
   $('wave').setAttribute('d',paused ? 'M0 12 H60' : wave);
   status();
-  if (!paused) { refresh(); readPulse(); }
+  updateSend();
+  if (!paused) { refresh(); readPulse(); readSlots(); }
 };
+let readingSlots = false;
+async function readSlots() {
+  if (paused || readingSlots || $('slots').hidden) return;
+  const generation = epoch;
+  readingSlots = true;
+  try {
+    const {slots:rows} = await get('/v1/slots');
+    if (generation !== epoch || $('slots').hidden) return;
+    if (!Array.isArray(rows) || rows.length !== 5) throw Error('Invalid slot snapshot');
+    const labels = {fast:'Fast',slow:'Slow','computer-use':'Computer use',judge:'Judge',
+      'code:skills':'Code: Skills','code:sapps':'Code: Sapps','code:brain':'Code: Brain'};
+    const reserved = {fast:'Fast reply',shared:'Shared',rsi:'RSI · Judge / Brain'};
+    $('slotcount').textContent = rows.filter(s => s.agency).length+' / 5 active';
+    $('slotmeter').innerHTML = rows.map(s => '<span class="'+(s.agency?'busy':'')+'"></span>').join('');
+    $('slotlist').innerHTML = rows.map(s => {
+      const name = s.agency ? labels[s.agency] || s.agency : s.reservation === 'fast' ? 'Fast' : s.reservation === 'rsi' ? 'RSI' : 'Available';
+      return '<div class="slot"><span class="muted">'+esc(String(s.id).padStart(2,'0'))+'</span>'+
+        '<div style="flex:1"><strong>'+esc(name)+'</strong><br><span class="muted">'+
+        esc(reserved[s.reservation] || s.reservation)+'</span></div>'+
+        (s.agency ? '<span class="pulse">Running</span>' : '<span class="muted">Idle</span>')+'</div>';
+    }).join('');
+  } catch {
+    if (generation !== epoch) return;
+    $('slotcount').textContent = 'Unavailable';
+    $('slotmeter').replaceChildren(); $('slotlist').textContent = 'No live agent connection';
+  } finally { readingSlots = false; }
+}
 function slots(open) {
   $('slots').hidden = !open;
+  if (open) readSlots();
   $('agencies').setAttribute('aria-expanded',String(open));
 }
 $('agencies').onclick = () => slots($('slots').hidden);
@@ -380,6 +453,7 @@ $('copy').onclick = async () => {
 $('copy').title = 'Copy current brain.hs source';
 splitSource(); controls(); paintPulse(); refresh(); readPulse();
 setInterval(refresh,1000);
+setInterval(readSlots,500);
 setInterval(() => { if (!paused) { paintPulse(); readPulse(); } },500);
 })();
 </script></body></html>

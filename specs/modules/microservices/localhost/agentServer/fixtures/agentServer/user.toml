@@ -126,3 +126,33 @@ select = "files/ontology.json/status"
 expected = "\"missing\""
 [environment]
 transport = "localhost HTTP"
+
+[cases.pulse]
+kind = "user"
+covers = ["PulseRoute", "PulseReply"]
+[[cases.pulse.steps]]
+action = "http"
+path = "/pulse"
+select = ""
+expected = "null"
+[[cases.pulse.steps]]
+action = "write"
+file = ".pulse.json"
+input = '{"run":"a","seq":2,"at":2000,"eligible":0,"private":true}'
+[[cases.pulse.steps]]
+action = "http"
+path = "/pulse"
+select = ""
+expected = '{"run":"a","seq":2,"at":2000,"eligible":0}'
+[[cases.pulse.steps]]
+action = "write"
+file = ".pulse.json"
+input = '{"run":"b","seq":1,"at":3000,"eligible":3}'
+[[cases.pulse.steps]]
+action = "http"
+path = "/pulse"
+select = ""
+expected = '{"run":"b","seq":1,"at":3000,"eligible":3}'
+[[cases.pulse.steps]]
+action = "missing"
+file = "diffs.jsonl"

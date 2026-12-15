@@ -229,7 +229,8 @@ launch :: ToJSON v => Runtime -> (Call,Route,v,Maybe SlotId) -> IO ()
 pump :: Runtime -> IO b
 admit :: Runtime -> Text -> Text -> Text -> IO (Maybe Call)
 dispatch :: Runtime -> Call -> IO W.Response
-api :: Runtime -> W.Request -> IO W.Response
+slotSnapshot :: Runtime -> IO J
+api :: Text -> Runtime -> W.Request -> IO W.Response
 readSettings :: FilePath -> IO [((Text, Text), Value)]
 harnessFile :: [Char] -> IO (Maybe Text,FilePath)
 harnessName :: [Char] -> IO (Maybe Text)

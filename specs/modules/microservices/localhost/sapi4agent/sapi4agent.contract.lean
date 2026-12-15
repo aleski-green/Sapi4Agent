@@ -554,7 +554,26 @@ end MutationLog
 /- After a successful scheduler scan, atomically replace private .pulse.json
 with run id, per-run sequence, completion time in ms and eligible event count.
 Idle ticks do not append to diffs.jsonl. -/
-def CompletedPulse (run : String) (previous seq at : Nat) : Prop :=
-  run ≠ "" ∧ seq = previous + 1 ∧ at > 0
+def CompletedPulse (run : String) (previous eligible : Nat) (tick : PulseObservation) : Prop :=
+  ValidPulse tick ∧ tick.run = run ∧ tick.seq = previous + 1 ∧ tick.eligible = eligible
+
+/- Failed scans publish nothing. A failed atomic replacement leaves the last
+   observation intact and the scheduler continues. Publication alone never
+   advances the mutation log, even when the scan has eligible events. -/
+def PulseHistoryUnchanged (before after : MutationLog.DiffHistory) : Prop :=
+  after = before
+
+/- GET /v1/slots returns {slots:[{id:1,reservation:"fast",agency:null},…]}.
+   Ordered 1..5, policy reservations fast/shared/rsi, occupied agency names
+   fast, slow, computer-use, code:sapps, code:skills, code:brain or judge.
+   Explorer requests supply X-Agent-Run matching the current .pulse.json run.
+   Reject mismatches before admission. POST /v1/calls with Prefer: respond-async
+   signals the pump and returns a 202 snapshot, or 204 for ignored input.
+   Existing clients retain synchronous dispatch and idempotency semantics. -/
+def SlotsReply (running : Allocation) (rows : List SlotView) : Prop :=
+  rows = liveSlots running
+
+def RunMatches (active supplied : String) : Prop :=
+  active ≠ "" ∧ supplied = active
 
 end sapi4agent

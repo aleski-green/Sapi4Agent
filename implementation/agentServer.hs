@@ -1,7 +1,7 @@
 {- cabal:
 build-depends: base >=4.16 && <5, aeson >=2, bytestring, directory, filepath, http-types, process, text, wai, warp
 -}
--- Read-only explorer: agentServer ROOT HTML PORT MAX_BYTES PAGE_SIZE
+-- agentServer ROOT HTML PORT MAX_BYTES PAGE_SIZE [AGENT_PORT] (live mode uses curl)
 {-# LANGUAGE OverloadedStrings, ScopedTypeVariables #-}
 module Main where
 
@@ -29,7 +29,7 @@ import System.Timeout
 import qualified Network.Wai as W
 import qualified Network.Wai.Handler.Warp as Warp
 import Network.HTTP.Types hiding (Query, parseQuery, statusCode)
-import Text.Read
+import Text.Read (readMaybe)
 import Data.String (fromString)
 import Data.List (isPrefixOf)
 import Data.Char (isHexDigit)
@@ -41,18 +41,24 @@ newtype Revision = Revision Text
 newtype ByteLimit = ByteLimit Int
 newtype PageSize = PageSize Int
 newtype Port = Port Int
-data Config = Config { root :: FilePath, html :: FilePath, port :: Port, maxBytes :: ByteLimit, pageSize :: PageSize }
+data Config = Config { root :: FilePath, html :: FilePath, port :: Port, maxBytes :: ByteLimit, pageSize :: PageSize, agentPort :: Maybe Port }
 data ReadError = BadRequest | Forbidden | NotFound | MethodNotAllowed | CursorAhead | CorruptLog | TooLarge | Recovering | Unavailable | Internal deriving (Eq, Show)
-data Query = Html | Snapshot | Pulse | Brain | Revisions | Diffs Cursor | Diff Revision Revision
+data Query = Html | Snapshot | Pulse | Slots | Brain | Revisions | Diffs Cursor | Diff Revision Revision
 type ResponseBody = Value
-data Reply = HtmlReply Text | JsonReply ResponseBody
+data Reply = HtmlReply Text | JsonReply ResponseBody | Receipt Int ResponseBody
 data Constants = Constants { trackedFiles :: [FilePath], gitTimeoutMicros :: Int }
 constants :: Constants
 constants = Constants ["state.json","ontology.json","anticipatory.json","events.json","review.json"] 5000000
 parseConfig :: [String] -> Either ReadError Config
 parseConfig [r,h,p,b,s] = case (readMaybe p,readMaybe b,readMaybe s) of
-  (Just pn,Just bn,Just sn) | pn>0 && pn<65536 && bn>0 && bn<(maxBound-4096) `div` 3 && sn>0 -> Right (Config r h (Port pn) (ByteLimit bn) (PageSize sn))
+  (Just pn,Just bn,Just sn) | pn>0 && pn<65536 && bn>0 && bn<(maxBound-4096) `div` 3 && sn>0 -> Right (Config r h (Port pn) (ByteLimit bn) (PageSize sn) Nothing)
   _ -> Left BadRequest
+parseConfig [r,h,p,b,s,a] = do
+  c <- parseConfig [r,h,p,b,s]
+  let Port web = port c
+  case readMaybe a of
+    Just n | n>0 && n<65536 && n/=web -> Right c{agentPort=Just (Port n)}
+    _ -> Left BadRequest
 parseConfig _ = Left BadRequest
 parseQuery :: Text -> [(Text, Maybe Text)] -> Either ReadError Query
 parseQuery path params
@@ -61,6 +67,7 @@ parseQuery path params
     "/" -> Right Html
     "/snapshot" -> Right Snapshot
     "/pulse" -> Right Pulse
+    "/v1/slots" -> Right Slots
     "/brain" -> Right Brain
     "/revisions" -> Right Revisions
     "/diffs" -> case lookup "after" params of
@@ -169,6 +176,7 @@ stable c action = do
 query :: Config -> Query -> IO Reply
 query c Html = HtmlReply <$> (readBound (html c) (size c) >>= textBytes)
 query c Brain = JsonReply . object . (:[]) . ("source" .=) <$> (readBound (root c </> "brain.hs") (size c) >>= textBytes)
+query c Slots = bridge c Nothing
 query c Pulse = do
   let path = root c </> ".pulse.json"
   safe path
@@ -279,6 +287,58 @@ decodeRequest req = do
   where
     utf :: B.ByteString -> Either ReadError Text
     utf = either (const (Left BadRequest)) Right . TE.decodeUtf8'
+-- Fixed routes, loopback only, no redirects or proxy. Text stays on stdin.
+bridge :: Config -> Maybe (Text,Text) -> IO Reply
+bridge c message = do
+  Port pn <- maybe (throwIO Unavailable) pure (agentPort c)
+  tick <- query c Pulse
+  run <- case tick of
+    JsonReply (Object o) | Just (String r) <- KM.lookup "run" o,
+      T.length r <= 64 && T.all isHexDigit r -> pure (T.unpack r)
+    _ -> throwIO Unavailable
+  let (route,headers,input) = case message of
+        Nothing -> ("/v1/slots",[],"")
+        Just (k,t) -> ("/v1/calls",["-H","Content-Type: application/json",
+          "-H","Prefer: respond-async","-H","Idempotency-Key: " ++ T.unpack k,
+          "--data-binary","@-"],T.unpack (TE.decodeUtf8 (L.toStrict (encode (object ["text" .= t])))))
+      args = ["--disable","--silent","--noproxy","*","--max-time","10",
+              "--max-filesize","1048576","-H","X-Agent-Run: " ++ run,
+              "--write-out","\n%{http_code}"] ++ headers ++ ["http://127.0.0.1:" ++ show pn ++ route]
+  (code,out,_) <- catch (readProcessWithExitCode "curl" args input)
+                    (\(_::IOException) -> throwIO Unavailable)
+  unless (code == ExitSuccess) (throwIO Unavailable)
+  let (body,status) = T.breakOnEnd "\n" (T.pack out)
+      json = maybe (throwIO Unavailable) pure (decodeStrict' (TE.encodeUtf8 body))
+  case (message,status) of
+    (Nothing,"200") -> JsonReply <$> json
+    (Just _,"202") -> Receipt 202 <$> json
+    (Just _,"204") -> pure (Receipt 204 Null)
+    (Just _,"409") -> pure (Receipt 409 (object ["error" .= String "idempotency-conflict"]))
+    (Just _,"400") -> throwIO BadRequest
+    _ -> throwIO Unavailable
+
+sendMessage :: Config -> W.Request -> IO Reply
+sendMessage c req = do
+  let hs = W.requestHeaders req
+      limit = min 65536 (size c)
+      collect n acc = do
+        chunk <- W.getRequestBodyChunk req
+        let total = n + B.length chunk
+        when (total > limit) (throwIO TooLarge)
+        if B.null chunk then pure (B.concat (reverse acc)) else collect total (chunk:acc)
+  unless (fmap (B.takeWhile (/=59)) (lookup hContentType hs) == Just "application/json")
+    (throwIO BadRequest)
+  k <- case [v | (name,v) <- hs, name == "Idempotency-Key"] of
+    [v] | not (B.null v) && B.length v <= 128 &&
+          B.all (\b -> b >= 48 && b <= 57 || b >= 65 && b <= 90 || b >= 97 && b <= 122 || b == 45 || b == 95) v ->
+          pure (TE.decodeUtf8 v)
+    _ -> throwIO BadRequest
+  bytes <- collect 0 []
+  case decodeStrict' bytes of
+    Just (Object o) | Just (String t) <- KM.lookup "text" o, not (T.null (T.strip t)) ->
+      bridge c (Just (k,t))
+    _ -> throwIO BadRequest
+
 serve :: Config -> IO ()
 serve c = do
   safe (root c)
@@ -290,11 +350,15 @@ serve c = do
         allowed=map (TE.encodeUtf8 . T.pack . (++(":"++show pn))) ["localhost","127.0.0.1"]
         origin=lookup "Origin" (W.requestHeaders req)
         auth=length (filter ((==hHost) . fst) (W.requestHeaders req))==1 && length (filter ((=="Origin") . fst) (W.requestHeaders req))<=1 && maybe False (`elem` allowed) host && maybe True (\o -> Just o == (("http://" <>) <$> host)) origin
-        parsed=if W.requestMethod req/="GET" then Left MethodNotAllowed else if not auth then Left Forbidden else decodeRequest req
-    result <- either (pure . Left) (readQuery c) parsed
+        post = W.requestMethod req == "POST" && W.rawPathInfo req == "/v1/calls"
+    result <- if not auth || (post && origin == Nothing) then pure (Left Forbidden)
+      else if post then try (sendMessage c req)
+      else if W.requestMethod req == "GET" then either (pure . Left) (readQuery c) (decodeRequest req)
+      else pure (Left MethodNotAllowed)
     case result of
       Left e -> respond (W.responseLBS (mkStatus (statusCode e) "") [(hContentType,"application/json"),(hCacheControl,"no-store"),("X-Content-Type-Options","nosniff")] (encode (object ["error" .= (errorText e::Text)])))
       Right (HtmlReply t) -> respond (W.responseLBS status200 [(hContentType,"text/html; charset=utf-8"),(hCacheControl,"no-store"),("X-Content-Type-Options","nosniff")] (L.fromStrict (TE.encodeUtf8 t)))
+      Right (Receipt n v) -> respond (W.responseLBS (mkStatus n "") [(hContentType,"application/json"),(hCacheControl,"no-store"),("X-Content-Type-Options","nosniff")] (if n==204 then "" else encode v))
       Right (JsonReply v) -> respond (W.responseLBS status200 [(hContentType,"application/json"),(hCacheControl,"no-store"),("X-Content-Type-Options","nosniff")] (encode v))
 main :: IO ()
 main = getArgs >>= either (const exitFailure) serve . parseConfig

@@ -236,8 +236,12 @@ def pulse_observation():
             tick = {"run": "fixture", "seq": n, "at": 1000*n, "eligible": n-1}
             path.write_text(json.dumps({**tick, "extra": "private"}))
             assert server.request("/pulse") == tick
-        path.write_text("{}")
-        server.request("/pulse", status=503)
+        for invalid in [{}, {**tick, "run": ""}, {**tick, "seq": 0},
+                        {**tick, "at": 0}, {**tick, "eligible": -1}, {**tick, "seq": 1.5}]:
+            path.write_text(json.dumps(invalid))
+            server.request("/pulse", status=503)
+        path.write_text("x" * 1025)
+        server.request("/pulse", status=413)
         path.unlink()
         path.symlink_to(server.root.parent / "explorer.html")
         server.request("/pulse", status=403)

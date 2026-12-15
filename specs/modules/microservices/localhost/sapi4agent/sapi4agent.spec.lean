@@ -55,6 +55,19 @@ def isOrdinaryCode : Agency → Bool
 
 abbrev Allocation := List (SlotId × Agency)
 
+/- One atomic sample of runtime capacity. Nothing assigned means idle.
+   The reservation is independent of the current occupant. -/
+structure SlotView where
+  id : SlotId
+  agency : Option Agency
+
+def liveSlots (running : Allocation) : List SlotView :=
+  allSlots.map fun id => ⟨id, running.lookup id⟩
+
+/- implementation/brain.hs is the sole tracked default source. Embed its
+   contents at build time so a deployed executable can initialize offline. -/
+def BootstrapSource (shipped embedded : String) : Prop := embedded = shipped
+
 def validAllocation (policy : SlotPolicy) (running : Allocation) : Bool :=
   policy.fastReply != policy.rsiAgency &&
   (running.map Prod.fst).eraseDups.length == running.length &&
@@ -217,6 +230,17 @@ structure TriggerEvent where
 structure AppHooks where
   sappId : SappId
   events : List TriggerEvent
+
+/- The latest completed scheduler scan, independent of the five mutable stores.
+   A new process starts a fresh run with sequence one. at is Unix time in ms. -/
+structure PulseObservation where
+  run : String
+  seq : Nat
+  at : Timestamp
+  eligible : Nat
+
+def ValidPulse (tick : PulseObservation) : Prop :=
+  tick.run ≠ "" ∧ tick.seq > 0 ∧ tick.at > 0
 
 structure PulseInput where
   now : TimestampMs

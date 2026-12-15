@@ -12,7 +12,12 @@ The reader imports that schema; the producer does not depend on the reader.
 
 The reader serves current allowlisted JSON files, committed mutation history,
 brain source and brain Git revisions/diffs to the existing explorer. It binds
-localhost, accepts GET only and never repairs journals or writes agent files.
+localhost and never repairs journals or writes agent files directly.
+With five arguments it is read-only. Append the agent HTTP port to enable
+live slots and same-origin message submission via curl on loopback. For example,
+run `agentServer ROOT implementation/sapi4-explorer.html 49672 8388608 100 49674`
+for an agent serving ROOT on port 49674. Build the agent with the tracked
+`implementation/brain.hs` beside its source. Only new folders use this default.
 Its snapshots are sampled per file and do not establish agent liveness or slot
 occupancy. `diffs.jsonl` tracks physical per-file changes, including compensating
 rollback writes; it does not claim multi-file atomicity or pre-install history.
@@ -33,7 +38,7 @@ lake exe agent-server-verify /absolute/path/to/agentServer modules/microservices
 
 The reader executable takes `ROOT HTML PORT MAX_BYTES PAGE_SIZE`. The fixture
 runner supplies a disposable directory, HTML and limits; it requires Git and
-POSIX `ln` for the symlink case. Its seven cases seed exact JSON/log bytes and
+POSIX `ln` for the symlink case. Its eight cases seed exact JSON/log bytes and
 check HTTP pagination, preserved null/delete history, brain source/Git diffs,
 pending-journal responses, invalid requests, corrupt logs and path/origin checks.
 Seeded files are test inputs, not a simulated producer or proof of writer behavior.
@@ -49,7 +54,7 @@ README and exercises real files, recovery states and concurrent writers without
 an LLM. The reader is implemented in `implementation/agentServer.hs` with the
 existing explorer UI in `implementation/sapi4-explorer.html`. Its Python 3.11+
 HTTP runner loads these same TOML fixtures without changing their expectations.
-All seven fixture cases plus nine additional cases passed, including real
+All eight fixture cases plus nine additional cases passed, including real
 producer compatibility and unchanged file contents/mtime around each request.
 Git timeout/output limits and browser navigation, polling, partial errors and
 comparison were also checked. Lean elaboration/execution remains unverified;

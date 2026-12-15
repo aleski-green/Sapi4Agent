@@ -6,7 +6,7 @@ open sapi4agent.MutationLog (DiffHistory)
 
 /-
 <?why>give the explorer a stable file backed api
-<?what>localhost HTTP with get requests and json responses
+<?what>localhost HTTP with read routes and optional message submission
 <?how>explicit route query status and recovery constraints
 -/
 
@@ -64,22 +64,42 @@ def ValidHistory (history : DiffHistory) : Prop :=
   Contiguous history ∧ history.all sapi4agent.MutationLog.validRecord = true
 
 /-<contract>POST /snapshot -> 405; unsupported path -> 404; foreign Host or Origin -> 403-/
-def GetOnly (request : Request) (status : Nat) : Prop :=
-  request.method ≠ "GET" → status = 405
+def AllowedMethod (request : Request) (status : Nat) : Prop :=
+  request.method ≠ "GET" ∧ (request.method ≠ "POST" ∨ request.path ≠ "/v1/calls") → status = 405
+
+/- Optional sixth argument AGENT_PORT enables only GET /v1/slots and POST
+   /v1/calls to 127.0.0.1 at that port. Bind both to ROOT via the current
+   run id. Missing connection or mismatched agent returns 503. Never follow
+   redirects. Require exact Origin, application/json, a nonblank text field
+   and a safe idempotency key. Limit the body to min(maxBytes,65536) bytes.
+   Preserve 202/204, reject bad input (400), foreign origins (403), conflicts
+   (409) and oversize requests (413). No automatic retry of a send. -/
+def SendAllowed (config : Config) (request : Request) : Prop :=
+  config.agentPort.isSome = true ∧ SameOrigin config request ∧
+  request.origin = some ("http://" ++ request.host) ∧
+  request.method = "POST" ∧ request.path = "/v1/calls"
 
 /-<!security-check>git cannot execute external diff programs or interpret options from client revisions-/
 def GitArguments (fromRevision toRevision : Revision) (arguments : List String) : Prop :=
   arguments = ["diff", "--no-ext-diff", "--no-textconv", fromRevision, toRevision, "--", "brain.hs"]
 
-/-<contract>agentServer ROOT HTML PORT MAX_BYTES PAGE_SIZE -> loopback server; invalid config -> nonzero exit; git timeout is five seconds-/
+/-<contract>agentServer ROOT HTML PORT MAX_BYTES PAGE_SIZE [AGENT_PORT] -> loopback server; invalid config -> nonzero exit; git timeout is five seconds-/
 def Startup (config : Config) : Prop :=
   config.gitTimeoutMs.val = 5000
-
-/- IO -/
 
 /- GET /pulse returns the latest completed observation or JSON null before the
 first tick. Reject links (403) and invalid observations (503). -/
 def PulseRoute (request : Request) (query : Query) : Prop :=
   request.method = "GET" ∧ request.path = "/pulse" → query = .pulse
+
+/- Return only run, seq, at and eligible. Limit reads to min(maxBytes,4096)
+   bytes (413 on overflow). A missing file maps to JSON null. -/
+def PulseReply (latest : Option sapi4agent.PulseObservation) (reply : Except ReadError Reply) : Prop :=
+  match latest with
+  | none => reply = .ok (.pulse none)
+  | some tick => (sapi4agent.ValidPulse tick ∧ reply = .ok (.pulse (some tick))) ∨
+      (¬ sapi4agent.ValidPulse tick ∧ reply = .error .unavailable)
+
+/- IO -/
 
 end agentServer

@@ -20,6 +20,7 @@ abbrev Msec := Nat
 abbrev JsonValue := Lean.Json
 
 structure Config where
+  agentPort : Option {value : Nat // 0 < value ∧ value < 65536}
   root : String
   html : String
   port : {value : Nat // 0 < value ∧ value < 65536}
@@ -53,13 +54,15 @@ inductive ReadError where
   deriving BEq, DecidableEq
 
 inductive Query where
-  | html | snapshot | pulse | brain | revisions
+  | html | snapshot | pulse | slots | brain | revisions
   | diffs (after : Cursor)
   | diff (fromRevision toRevision : Revision)
 
 inductive Reply where
   | html (text : String)
   | snapshot (files : Snapshot)
+  | pulse (latest : Option sapi4agent.PulseObservation)
+  | slots (rows : List sapi4agent.SlotView)
   | brain (source : String)
   | revisions (entries : Revisions)
   | diffs (page : DiffPage)
@@ -115,10 +118,31 @@ def SameOrigin (config : Config) (request : Request) : Prop :=
 def PerFileSnapshot (consistency : String) : Prop :=
   consistency = "per-file"
 
+/- The explorer polls every 500 ms while active. Display only the latest
+   tick in All and Pulses. Missing means waiting, stale means show the last
+   completion time with a flat trace. Pausing discards outstanding responses.
+   A repeated observation never replays the animation. -/
+def FreshPulse (now : Timestamp) (tick : sapi4agent.PulseObservation) : Prop :=
+  tick.at ≤ now + 1000 ∧ now < tick.at + 3500
+
+def AnimatePulse (now : Timestamp) (paused reducedMotion : Bool)
+    (previous : Option sapi4agent.PulseObservation) (tick : sapi4agent.PulseObservation) : Prop :=
+  paused = false ∧ reducedMotion = false ∧ FreshPulse now tick ∧
+    previous.map (fun p => (p.run, p.seq)) ≠ some (tick.run, tick.seq)
+
+/- All, Pulses and Calls start in message mode. Search toggles preserve a
+   draft. Brain and Memo always search. Enter and Send share one submission.
+   Pause blocks sends. Only an accepted response clears the draft. Refresh
+   real call results from state.json. Poll visible slots until closed or paused.
+   Offline or failed reads show unavailable, never an invented idle sample. -/
+def CanSubmit (searching paused sending : Bool) (text : String) : Prop :=
+  searching = false ∧ paused = false ∧ sending = false ∧ text.trimAscii.toString ≠ ""
+
 /- IO -/
 
 structure Capabilities where
   read : Config → Query → IO (Except ReadError Reply)
+  send : Config → String → String → IO (Except ReadError Response)
   serve : Config → IO Unit
 
 end agentServer
